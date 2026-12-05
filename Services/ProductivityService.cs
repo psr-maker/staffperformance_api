@@ -80,18 +80,20 @@ namespace StaffWork_Track.Services
 
             // =====================================================
             // GOAL SCORE
+            // Only goals assigned to this staff member count.
             // =====================================================
 
-            var goalScores = await _context.Goal
-                .Where(g =>
-                   // g.Assign_To == staffId.ToString() &&
-                    g.Completed_Date.HasValue &&
-                    g.Completed_Date.Value.Month == month &&
-                    g.Completed_Date.Value.Year == year &&
-                    g.Status != null &&
-                    g.Status.Trim().ToLower() == "completed")
-                .Select(g => g.Goalpoints)
-                .ToListAsync();
+            var goalScores = await (
+                from g in _context.Goal
+                join a in _context.GoalAssignment on g.Id equals a.GoalId
+                where a.UserId == staffId
+                      && g.Completed_Date.HasValue
+                      && g.Completed_Date.Value.Month == month
+                      && g.Completed_Date.Value.Year == year
+                      && g.Status != null
+                      && g.Status.Trim().ToLower() == "completed"
+                select g.Goalpoints
+            ).ToListAsync();
 
             bool hasGoal = goalScores.Any();
 

@@ -137,35 +137,58 @@ namespace staff_work_tracking.Controllers
 
             await _context.SaveChangesAsync();
 
-            using var mail = new MailMessage();
+            if (string.IsNullOrWhiteSpace(_smtpSettings.Host) ||
+                string.IsNullOrWhiteSpace(_smtpSettings.Email) ||
+                string.IsNullOrWhiteSpace(_smtpSettings.Password) ||
+                _smtpSettings.Port <= 0)
+            {
+                return StatusCode(500, new
+                {
+                    message = "Email settings are missing on the server. OTP was saved but not emailed."
+                });
+            }
 
-            mail.From = new MailAddress(
-                _smtpSettings.Email,
-                "Poornasree"
-            );
+            try
+            {
+                using var mail = new MailMessage();
 
-            mail.To.Add(emailToSend);
+                mail.From = new MailAddress(
+                    _smtpSettings.Email.Trim(),
+                    "Poornasree"
+                );
 
-            mail.Subject = "Your OTP Code";
+                mail.To.Add(emailToSend);
 
-            mail.Body =
-                $"Your OTP is {otp}. It is valid for 10 minutes.";
+                mail.Subject = "Your OTP Code";
 
-            mail.IsBodyHtml = false;
+                mail.Body =
+                    $"Your OTP is {otp}. It is valid for 10 minutes.";
 
-            using var smtp = new SmtpClient(
-                _smtpSettings.Host,
-                _smtpSettings.Port
-            );
+                mail.IsBodyHtml = false;
 
-            smtp.Credentials = new NetworkCredential(
-                _smtpSettings.Email,
-                _smtpSettings.Password
-            );
+                using var smtp = new SmtpClient(
+                    _smtpSettings.Host.Trim(),
+                    _smtpSettings.Port
+                );
 
-            smtp.EnableSsl = _smtpSettings.EnableSsl;
+                smtp.Credentials = new NetworkCredential(
+                    _smtpSettings.Email.Trim(),
+                    _smtpSettings.Password.Replace(" ", "")
+                );
 
-            await smtp.SendMailAsync(mail);
+                smtp.EnableSsl = _smtpSettings.EnableSsl;
+                smtp.DeliveryMethod = SmtpDeliveryMethod.Network;
+                smtp.Timeout = 20000;
+
+                await smtp.SendMailAsync(mail);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    message = $"OTP saved but email failed: {ex.Message}"
+                });
+            }
 
             return Ok(new
             {
