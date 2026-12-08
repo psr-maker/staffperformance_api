@@ -19,48 +19,96 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Get source code
       - name: Checkout source code
         uses: actions/checkout@v4
 
+      # 2. Install .NET 8
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
 
+      # 3. Restore packages
       - name: Restore
         run: dotnet restore StaffWork_Track.csproj
 
+      # 4. Publish API
       - name: Publish API
         run: dotnet publish StaffWork_Track.csproj -c Release -o ./publish
 
+      # 5. Remove configuration and uploaded files
       - name: Remove configuration and uploaded files
         run: |
           rm -f ./publish/appsettings*.json
           rm -rf ./publish/wwwroot/uploads
 
+      # 6. Create ZIP package
       - name: Create deployment package
         run: |
           cd publish
           zip -r ../workpulse-api.zip .
           cd ..
 
+      # 7. Check GitHub environment
       - name: Check GitHub OIDC context
         run: |
           echo "Repository: $GITHUB_REPOSITORY"
           echo "Branch: $GITHUB_REF"
           echo "Event: $GITHUB_EVENT_NAME"
 
+      # 8. Inspect actual GitHub OIDC token claims
+      - name: Inspect GitHub OIDC token claims
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TOKEN_RESPONSE=$(curl -sS \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com")
+
+          TOKEN=$(echo "$TOKEN_RESPONSE" | jq -r '.value')
+
+          if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
+            echo "Failed to obtain GitHub OIDC token"
+            exit 1
+          fi
+
+          export TOKEN
+
+          python3 - <<'PY'
+          import os
+          import json
+          import base64
+
+          token = os.environ["TOKEN"]
+          payload = token.split(".")[1]
+          payload += "=" * (-len(payload) % 4)
+
+          claims = json.loads(
+              base64.urlsafe_b64decode(payload)
+          )
+
+          for key in ["iss", "aud", "sub", "repository", "ref"]:
+              print(f"{key}: {claims.get(key)}")
+          PY
+
+          unset TOKEN
+
+      # 9. Authenticate with AWS using OIDC
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ap-south-1
 
+      # 10. Upload ZIP to S3
       - name: Upload package to S3
         run: |
           aws s3 cp ./workpulse-api.zip \
             "s3://workpulse-document-storage-364238922238-ap-south-1-an/github-deploy/workpulse-api-${GITHUB_SHA}.zip"
 
+      # 11. Deploy through AWS Systems Manager
       - name: Deploy API through AWS SSM
         shell: bash
         run: |
@@ -78,9 +126,11 @@ jobs:
           trap 'rm -rf "\$WORK_DIR"' EXIT
 
           echo "Downloading deployment package..."
+
           aws s3 cp "$PACKAGE" "\$WORK_DIR/workpulse-api.zip"
 
           mkdir -p "\$WORK_DIR/publish"
+
           unzip -q "\$WORK_DIR/workpulse-api.zip" -d "\$WORK_DIR/publish"
 
           if [ ! -f "\$WORK_DIR/publish/StaffWork_Track.dll" ]; then
