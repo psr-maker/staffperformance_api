@@ -10,6 +10,10 @@ permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: workpulse-api-deployment
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -29,10 +33,9 @@ jobs:
       - name: Publish API
         run: dotnet publish StaffWork_Track.csproj -c Release -o ./publish
 
-      - name: Remove configuration and uploads
+      - name: Remove configuration and uploaded files
         run: |
-          rm -f ./publish/appsettings.json
-          rm -f ./publish/appsettings.Development.json
+          rm -f ./publish/appsettings*.json
           rm -rf ./publish/wwwroot/uploads
 
       - name: Create deployment package
@@ -45,63 +48,100 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+          aws-region: ap-south-1
 
       - name: Upload package to S3
         run: |
           aws s3 cp ./workpulse-api.zip \
-            s3://workpulse-document-storage-364238922238-ap-south-1-an/github-deploy/workpulse-api-${GITHUB_SHA}.zip
+            "s3://workpulse-document-storage-364238922238-ap-south-1-an/github-deploy/workpulse-api-${GITHUB_SHA}.zip"
 
       - name: Deploy API through AWS SSM
+        shell: bash
         run: |
+          set -euo pipefail
+
+          INSTANCE_ID="i-0b381d76e31606aa7"
           PACKAGE="s3://workpulse-document-storage-364238922238-ap-south-1-an/github-deploy/workpulse-api-${GITHUB_SHA}.zip"
 
           DEPLOY_SCRIPT=$(cat <<EOF
-          set -e
+          set -Eeuo pipefail
 
           APP_DIR="/home/ubuntu/workpulse-application-staging/performanceapi"
           WORK_DIR=\$(mktemp -d)
 
+          trap 'rm -rf "\$WORK_DIR"' EXIT
+
+          echo "Downloading deployment package..."
           aws s3 cp "$PACKAGE" "\$WORK_DIR/workpulse-api.zip"
-          mkdir -p "\$APP_DIR"
+
+          mkdir -p "\$WORK_DIR/publish"
           unzip -q "\$WORK_DIR/workpulse-api.zip" -d "\$WORK_DIR/publish"
 
-          cp -a "\$WORK_DIR/publish/." "\$APP_DIR/"
+          if [ ! -f "\$WORK_DIR/publish/StaffWork_Track.dll" ]; then
+            echo "ERROR: StaffWork_Track.dll not found in package"
+            exit 1
+          fi
 
+          mkdir -p "\$APP_DIR"
+
+          echo "Deploying application files..."
+
+          tar -C "\$WORK_DIR/publish" \
+            --exclude='appsettings*.json' \
+            --exclude='wwwroot/uploads' \
+            -cf - . | tar -C "\$APP_DIR" -xf -
+
+          echo "Setting application file ownership..."
+          find "\$APP_DIR" \
+            -path "\$APP_DIR/wwwroot/uploads" -prune \
+            -o -exec chown ubuntu:ubuntu {} +
+
+          echo "Restarting WorkPulse API..."
           sudo systemctl restart workpulse-api
-          sudo systemctl is-active workpulse-api
 
-          rm -rf "\$WORK_DIR"
+          sleep 3
+
+          sudo systemctl is-active --quiet workpulse-api
+
+          echo "WorkPulse API deployment successful."
           EOF
           )
 
           PARAMETERS=$(jq -n --arg command "$DEPLOY_SCRIPT" '{commands: [$command]}')
 
+          echo "Sending deployment command to EC2..."
+
           COMMAND_ID=$(aws ssm send-command \
-            --instance-ids "i-0b381d76e31606aa7" \
+            --instance-ids "$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
             --parameters "$PARAMETERS" \
-            --comment "Deploy WorkPulse API ${GITHUB_SHA}" \
+            --comment "WorkPulse API deployment ${GITHUB_SHA}" \
             --query "Command.CommandId" \
             --output text)
 
           echo "SSM Command ID: $COMMAND_ID"
 
+          echo "Waiting for deployment..."
+
           if ! aws ssm wait command-executed \
             --command-id "$COMMAND_ID" \
-            --instance-id "i-0b381d76e31606aa7"; then
+            --instance-id "$INSTANCE_ID"; then
+
+            echo "Deployment failed. SSM output:"
 
             aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
-              --instance-id "i-0b381d76e31606aa7" \
+              --instance-id "$INSTANCE_ID" \
               --query '{Status:Status,Error:StandardErrorContent,Output:StandardOutputContent}' \
               --output json
 
             exit 1
           fi
 
+          echo "Deployment result:"
+
           aws ssm get-command-invocation \
             --command-id "$COMMAND_ID" \
-            --instance-id "i-0b381d76e31606aa7" \
+            --instance-id "$INSTANCE_ID" \
             --query '{Status:Status,Output:StandardOutputContent}' \
             --output json
