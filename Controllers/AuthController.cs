@@ -17,7 +17,9 @@ using System.Net.Mail;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-
+using Amazon;
+using Amazon.SimpleEmail;
+using Amazon.SimpleEmail.Model;
 
 namespace staff_work_tracking.Controllers
 {
@@ -39,17 +41,174 @@ namespace staff_work_tracking.Controllers
         }
 
 
+        //        [HttpPost("send-otp")]
+        //        public async Task<IActionResult> SendOtp([FromBody] string email)
+        //        {
+        //            if (string.IsNullOrWhiteSpace(email))
+        //                return BadRequest("Email is required");
+
+
+        //            var user = await _context.Users
+        //                .FirstOrDefaultAsync(u => u.Email == email);
+
+        //            // Email not found
+        //            if (user == null)
+        //            {
+        //                return BadRequest(new
+        //                {
+        //                    message = "This email is not found"
+        //                });
+        //            }
+
+        //            if (user.Status != "Active")
+        //            {
+        //                return BadRequest(new
+        //                {
+        //                    message = "Your email is not approved yet, wait for director approval"
+        //                });
+        //            }
+
+        //            var emailToSend = user.Email;
+
+        //            var otpData = await _context.otp
+        //                .FirstOrDefaultAsync(o => o.Email == emailToSend);
+
+        //            if (otpData != null && otpData.Resend_Count >= 3)
+        //            {
+        //                var cooldownTime = otpData.Created_At.AddMinutes(30);
+
+        //                if (DateTime.UtcNow < cooldownTime)
+        //                {
+        //                    var remainingMinutes =
+        //                        (int)Math.Ceiling(
+        //                            (cooldownTime - DateTime.UtcNow).TotalMinutes
+        //                        );
+
+        //                    return BadRequest(new
+        //                    {
+        //                        message =
+        //                            $"Maximum OTP attempts reached. Try again after {remainingMinutes} minutes."
+        //                    });
+        //                }
+
+        //                // Cooldown finished
+        //                otpData.Resend_Count = 0;
+        //            }
+        //            var random = new Random();
+
+        //            string otp = random
+        //                .Next(100000, 1000000)
+        //                .ToString();
+
+        //            string otpHash;
+
+        //            using (var sha = SHA256.Create())
+        //            {
+        //                otpHash = Convert.ToBase64String(
+        //                    sha.ComputeHash(
+        //                        Encoding.UTF8.GetBytes(otp)
+        //                    )
+        //                );
+        //            }
+
+        //            var now = DateTime.UtcNow;
+
+        //            if (otpData != null)
+        //            {
+        //                otpData.OTP_Hash = otpHash;
+        //                otpData.Resend_Count += 1;
+        //                otpData.Created_At = now;
+        //                otpData.Expire_At = now.AddMinutes(10);
+        //            }
+        //            else
+        //            {
+        //                otpData = new SendOTP
+        //                {
+        //                    Email = emailToSend,
+        //                    OTP_Hash = otpHash,
+
+        //                    // First OTP
+        //                    Resend_Count = 1,
+
+        //                    Created_At = now,
+        //                    Expire_At = now.AddMinutes(10)
+        //                };
+
+        //                _context.otp.Add(otpData);
+        //            }
+
+        //            await _context.SaveChangesAsync();
+
+        //            if (string.IsNullOrWhiteSpace(_smtpSettings.Host) ||
+        //                string.IsNullOrWhiteSpace(_smtpSettings.Email) ||
+        //                string.IsNullOrWhiteSpace(_smtpSettings.Password) ||
+        //                _smtpSettings.Port <= 0)
+        //            {
+        //                return StatusCode(500, new
+        //                {
+        //                    message = "Email settings are missing on the server. OTP was saved but not emailed."
+        //                });
+        //            }
+
+        //            try
+        //            {
+        //                using var mail = new MailMessage();
+
+        //                mail.From = new MailAddress(
+        //                    _smtpSettings.Email.Trim(),
+        //                    "Poornasree"
+        //                );
+
+        //                mail.To.Add(emailToSend);
+
+        //                mail.Subject = "Your OTP Code";
+
+        //                mail.Body =
+        //                    $"Your OTP is {otp}. It is valid for 10 minutes.";
+
+        //                mail.IsBodyHtml = false;
+
+        //                using var smtp = new SmtpClient(
+        //                    _smtpSettings.Host.Trim(),
+        //                    _smtpSettings.Port
+        //                );
+
+        //                smtp.Credentials = new NetworkCredential(
+        //    _smtpSettings.Username.Trim(),
+        //    _smtpSettings.Password.Trim()
+        //);
+
+        //                smtp.EnableSsl = _smtpSettings.EnableSsl;
+        //                smtp.DeliveryMethod = SmtpDeliveryMethod.Network;
+        //                smtp.Timeout = 20000;
+
+        //                await smtp.SendMailAsync(mail);
+        //            }
+        //            catch (Exception ex)
+        //            {
+        //                return StatusCode(500, new
+        //                {
+        //                    message = $"OTP saved but email failed: {ex.Message}"
+        //                });
+        //            }
+
+        //            return Ok(new
+        //            {
+        //                message = "OTP sent successfully",
+        //                attempts = otpData.Resend_Count
+        //            });
+        //        }
+
+
         [HttpPost("send-otp")]
         public async Task<IActionResult> SendOtp([FromBody] string email)
         {
             if (string.IsNullOrWhiteSpace(email))
                 return BadRequest("Email is required");
 
-
             var user = await _context.Users
                 .FirstOrDefaultAsync(u => u.Email == email);
 
-            // Email not found
             if (user == null)
             {
                 return BadRequest(new
@@ -77,35 +236,27 @@ namespace staff_work_tracking.Controllers
 
                 if (DateTime.UtcNow < cooldownTime)
                 {
-                    var remainingMinutes =
-                        (int)Math.Ceiling(
-                            (cooldownTime - DateTime.UtcNow).TotalMinutes
-                        );
+                    var remainingMinutes = (int)Math.Ceiling(
+                        (cooldownTime - DateTime.UtcNow).TotalMinutes
+                    );
 
                     return BadRequest(new
                     {
-                        message =
-                            $"Maximum OTP attempts reached. Try again after {remainingMinutes} minutes."
+                        message = $"Maximum OTP attempts reached. Try again after {remainingMinutes} minutes."
                     });
                 }
 
-                // Cooldown finished
                 otpData.Resend_Count = 0;
             }
-            var random = new Random();
 
-            string otp = random
-                .Next(100000, 1000000)
-                .ToString();
+            var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
             string otpHash;
 
             using (var sha = SHA256.Create())
             {
                 otpHash = Convert.ToBase64String(
-                    sha.ComputeHash(
-                        Encoding.UTF8.GetBytes(otp)
-                    )
+                    sha.ComputeHash(Encoding.UTF8.GetBytes(otp))
                 );
             }
 
@@ -124,10 +275,7 @@ namespace staff_work_tracking.Controllers
                 {
                     Email = emailToSend,
                     OTP_Hash = otpHash,
-
-                    // First OTP
                     Resend_Count = 1,
-
                     Created_At = now,
                     Expire_At = now.AddMinutes(10)
                 };
@@ -137,50 +285,43 @@ namespace staff_work_tracking.Controllers
 
             await _context.SaveChangesAsync();
 
-            if (string.IsNullOrWhiteSpace(_smtpSettings.Host) ||
-                string.IsNullOrWhiteSpace(_smtpSettings.Email) ||
-                string.IsNullOrWhiteSpace(_smtpSettings.Password) ||
-                _smtpSettings.Port <= 0)
-            {
-                return StatusCode(500, new
-                {
-                    message = "Email settings are missing on the server. OTP was saved but not emailed."
-                });
-            }
-
             try
             {
-                using var mail = new MailMessage();
+                using var sesClient =
+                    new AmazonSimpleEmailServiceClient(RegionEndpoint.APSouth1);
 
-                mail.From = new MailAddress(
-                    _smtpSettings.Email.Trim(),
-                    "Poornasree"
-                );
+                var request = new SendEmailRequest
+                {
+                    Source = "cloud2.poornasree@gmail.com",
 
-                mail.To.Add(emailToSend);
+                    Destination = new Destination
+                    {
+                        ToAddresses = new List<string>
+                {
+                    emailToSend
+                }
+                    },
 
-                mail.Subject = "Your OTP Code";
+                    Message = new Message
+                    {
+                        Subject = new Content
+                        {
+                            Charset = "UTF-8",
+                            Data = "Your OTP Code"
+                        },
 
-                mail.Body =
-                    $"Your OTP is {otp}. It is valid for 10 minutes.";
+                        Body = new Body
+                        {
+                            Text = new Content
+                            {
+                                Charset = "UTF-8",
+                                Data = $"Your OTP is {otp}. It is valid for 10 minutes."
+                            }
+                        }
+                    }
+                };
 
-                mail.IsBodyHtml = false;
-
-                using var smtp = new SmtpClient(
-                    _smtpSettings.Host.Trim(),
-                    _smtpSettings.Port
-                );
-
-                smtp.Credentials = new NetworkCredential(
-                    _smtpSettings.Email.Trim(),
-                    _smtpSettings.Password.Replace(" ", "")
-                );
-
-                smtp.EnableSsl = _smtpSettings.EnableSsl;
-                smtp.DeliveryMethod = SmtpDeliveryMethod.Network;
-                smtp.Timeout = 20000;
-
-                await smtp.SendMailAsync(mail);
+                await sesClient.SendEmailAsync(request);
             }
             catch (Exception ex)
             {
@@ -196,7 +337,6 @@ namespace staff_work_tracking.Controllers
                 attempts = otpData.Resend_Count
             });
         }
-
 
 
         [HttpPost("verify-otp")]
