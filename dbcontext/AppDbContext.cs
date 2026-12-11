@@ -62,6 +62,10 @@ namespace staff_work_tracking.Data
                 .HasForeignKey(x => x.TaskCode)
                 .HasPrincipalKey(x => x.TaskCode)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<FiveSGroup>().ToTable("FiveSGroups");
+            modelBuilder.Entity<FiveSGroupMember>().ToTable("FiveSGroupMembers");
+            modelBuilder.Entity<FiveSPoints>().ToTable("FiveSPoints");
         }
     }
   

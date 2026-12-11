@@ -467,10 +467,16 @@ namespace staff.Controllers
 
                     attitudeScore = Math.Clamp(attitudeScore, 0m, 15m);
 
-                    decimal fiveSRaw = fiveSRecords
+                    // Department 5S = average of each group's score for the month.
+                    var monthGroupScores = fiveSRecords
                         .Where(x => x.Month == month)
-                        .Select(x => (decimal?)x.Points)
-                        .Average() ?? 0m;
+                        .GroupBy(x => x.GroupId ?? x.Id)
+                        .Select(g => g.Average(x => x.Points))
+                        .ToList();
+
+                    decimal fiveSRaw = monthGroupScores.Count == 0
+                        ? 0m
+                        : monthGroupScores.Average();
 
                     // Convert 5S from 100 points to 10 points.
                     decimal fiveS = Math.Clamp(
@@ -759,15 +765,24 @@ namespace staff.Controllers
                         0m,
                         15m);
 
-                    // Get department 5S score for this month.
-                    decimal fiveSRaw = await _context.FiveSPoints
+                    // Department 5S = average of each group's score for the month.
+                    var monthRows = await _context.FiveSPoints
+                        .AsNoTracking()
                         .Where(x =>
                             x.Department != null &&
                             x.Department.Trim().ToLower() == normalizedDepartment &&
                             x.Year == year &&
                             x.Month == month)
-                        .Select(x => (decimal?)x.Points)
-                        .AverageAsync() ?? 0m;
+                        .ToListAsync();
+
+                    var monthGroupScores = monthRows
+                        .GroupBy(x => x.GroupId ?? x.Id)
+                        .Select(g => g.Average(x => x.Points))
+                        .ToList();
+
+                    decimal fiveSRaw = monthGroupScores.Count == 0
+                        ? 0m
+                        : monthGroupScores.Average();
 
                     // Convert 5S from 100 points to 10 points.
                     decimal fiveS = Math.Clamp(
