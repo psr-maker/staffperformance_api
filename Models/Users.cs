@@ -323,24 +323,25 @@ namespace staff
         // Final score /100
         public decimal TotalScore { get; set; }
     }
+    /// <summary>
+    /// One 5S score per group per department/year/month.
+    /// Department 5S = average of group Points (not stored separately).
+    /// </summary>
     public class FiveSPoints
     {
         public int Id { get; set; }
-        public string Department { get; set; }
-
+        public string Department { get; set; } = string.Empty;
         public int Year { get; set; }
         public int Month { get; set; }
 
         /// <summary>
-        /// Bi-month period within the month: 1 = first half, 2 = second half.
-        /// Kept as Week column for compatibility with existing rows.
+        /// Legacy DB column (old bi-month period). Unused by app; always written as 0.
+        /// Safe to drop from MySQL after API no longer maps it.
         /// </summary>
         public int Week { get; set; }
 
         public int? GroupId { get; set; }
-
         public decimal Points { get; set; }
-
     }
 
     public class FiveSGroup
@@ -371,7 +372,6 @@ namespace staff
         public string Department { get; set; } = string.Empty;
         public int Year { get; set; }
         public int Month { get; set; }
-        public int Period { get; set; }
         public int GroupId { get; set; }
         public decimal Points { get; set; }
     }

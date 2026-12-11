@@ -2500,7 +2500,6 @@ public async Task<IActionResult> UpdateTaskStatus(
                     department = r.Department,
                     year = r.Year,
                     month = r.Month,
-                    period = r.Week,
                     groupId = r.GroupId,
                     groupName = r.GroupId.HasValue && groups.ContainsKey(r.GroupId.Value)
                         ? groups[r.GroupId.Value]
@@ -2545,8 +2544,6 @@ public async Task<IActionResult> UpdateTaskStatus(
 
                 var year = model.Year > 0 ? model.Year : DateTime.Now.Year;
                 var department = model.Department.Trim();
-                // Period UI removed — store as week 1; one score per group per month.
-                var period = model.Period is 1 or 2 ? model.Period : 1;
 
                 var group = await _context.FiveSGroups
                     .AsNoTracking()
@@ -2577,7 +2574,7 @@ public async Task<IActionResult> UpdateTaskStatus(
                 if (existing != null)
                 {
                     existing.Points = model.Points;
-                    existing.Week = period;
+                    existing.Week = 0; // legacy unused column
                     existing.Department = department;
                 }
                 else
@@ -2587,7 +2584,7 @@ public async Task<IActionResult> UpdateTaskStatus(
                         Department = department,
                         Year = year,
                         Month = model.Month,
-                        Week = period,
+                        Week = 0, // legacy unused column
                         GroupId = model.GroupId,
                         Points = model.Points
                     });
@@ -2595,7 +2592,7 @@ public async Task<IActionResult> UpdateTaskStatus(
 
                 await _context.SaveChangesAsync();
 
-                // Department 5S for this month = average of each group's points.
+                // Department 5S = average of each group's points for this month.
                 var groupScores = await _context.FiveSPoints
                     .AsNoTracking()
                     .Where(x =>
