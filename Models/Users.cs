@@ -330,10 +330,50 @@ namespace staff
 
         public int Year { get; set; }
         public int Month { get; set; }
-        public int Week { get; set; } 
+
+        /// <summary>
+        /// Bi-month period within the month: 1 = first half, 2 = second half.
+        /// Kept as Week column for compatibility with existing rows.
+        /// </summary>
+        public int Week { get; set; }
+
+        public int? GroupId { get; set; }
 
         public decimal Points { get; set; }
 
+    }
+
+    public class FiveSGroup
+    {
+        public int Id { get; set; }
+        public string Department { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public bool IsActive { get; set; } = true;
+    }
+
+    public class FiveSGroupMember
+    {
+        public int Id { get; set; }
+        public int GroupId { get; set; }
+        public int UserId { get; set; }
+    }
+
+    public class CreateFiveSGroupDto
+    {
+        public string Department { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public List<int> MemberIds { get; set; } = new();
+    }
+
+    public class SaveFiveSPointsDto
+    {
+        public string Department { get; set; } = string.Empty;
+        public int Year { get; set; }
+        public int Month { get; set; }
+        public int Period { get; set; }
+        public int GroupId { get; set; }
+        public decimal Points { get; set; }
     }
     public class QualityMetrics
     {

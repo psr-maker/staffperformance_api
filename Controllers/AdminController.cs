@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Internal;
 using Microsoft.IdentityModel.Tokens;
+using staff;
 using staff.Services;
 using staff_work_tracking.Data;
 using StaffWork_Track.Services;
@@ -2112,76 +2113,310 @@ public async Task<IActionResult> UpdateTaskStatus(
         }
 
 
-        [Authorize]
-        [HttpPost("fiveSpoints")]
-        public async Task<IActionResult> SaveWeekly5S([FromBody] FiveSPoints model)
+        private async Task<IActionResult?> EnsureAuditorAsync()
         {
-            
-
             var userIdClaim = User.FindFirst("UserId")?.Value;
-
-            if (string.IsNullOrEmpty(userIdClaim))
+            if (string.IsNullOrEmpty(userIdClaim) ||
+                !int.TryParse(userIdClaim, out int userId))
             {
-                return Unauthorized(new
-                {
-                    message = "User ID not found in token."
-                });
-            }
-
-            if (!int.TryParse(userIdClaim, out int userId))
-            {
-                return Unauthorized(new
-                {
-                    message = "Invalid User ID in token."
-                });
+                return Unauthorized(new { message = "User ID not found in token." });
             }
 
             var user = await _context.Users
+                .AsNoTracking()
                 .FirstOrDefaultAsync(u => u.UserId == userId);
 
             if (user == null)
-            {
-                return Unauthorized(new
-                {
-                    message = "User not found."
-                });
-            }
+                return Unauthorized(new { message = "User not found." });
 
             var roleName = user.Role?.Trim();
-
             if (string.IsNullOrEmpty(roleName))
-            {
                 return Forbid();
-            }
 
             var role = await _context.Roles
+                .AsNoTracking()
                 .FirstOrDefaultAsync(r =>
                     r.RoleName.ToLower() == roleName.ToLower() &&
                     r.Status == true);
 
             if (role == null)
-            {
                 return Forbid();
-            }
 
+            // Role id 50 (FiveS) or display name Auditor
+            var isAuditor =
+                string.Equals(role.RoleName, "Auditor", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(roleName, "50", StringComparison.OrdinalIgnoreCase) ||
+                role.Id == 50;
 
-            if (!string.Equals(
-                    role.RoleName,
-                    "Auditor",
-                    StringComparison.OrdinalIgnoreCase))
+            if (!isAuditor)
             {
                 return StatusCode(403, new
                 {
-                    message = "Only Auditor can save 5S points."
+                    message = "Only Auditor can manage 5S points."
+                });
+            }
+
+            return null;
+        }
+
+        [Authorize]
+        [HttpGet("fives-groups")]
+        public async Task<IActionResult> GetFiveSGroups([FromQuery] string department)
+        {
+            var denied = await EnsureAuditorAsync();
+            if (denied != null) return denied;
+
+            if (string.IsNullOrWhiteSpace(department))
+                return BadRequest(new { message = "Department is required." });
+
+            var groups = await _context.FiveSGroups
+                .AsNoTracking()
+                .Where(g => g.IsActive && g.Department == department)
+                .OrderBy(g => g.Name)
+                .ToListAsync();
+
+            var groupIds = groups.Select(g => g.Id).ToList();
+            var members = await _context.FiveSGroupMembers
+                .AsNoTracking()
+                .Where(m => groupIds.Contains(m.GroupId))
+                .ToListAsync();
+
+            var userIds = members.Select(m => m.UserId).Distinct().ToList();
+            var users = await _context.Users
+                .AsNoTracking()
+                .Where(u => userIds.Contains(u.UserId))
+                .Select(u => new { u.UserId, u.Name, u.Department })
+                .ToListAsync();
+
+            var result = groups.Select(g =>
+            {
+                var memberIds = members
+                    .Where(m => m.GroupId == g.Id)
+                    .Select(m => m.UserId)
+                    .ToList();
+                var memberPeople = users
+                    .Where(u => memberIds.Contains(u.UserId))
+                    .Select(u => new { userId = u.UserId, name = u.Name })
+                    .ToList();
+
+                return new
+                {
+                    id = g.Id,
+                    department = g.Department,
+                    name = g.Name,
+                    memberIds,
+                    members = memberPeople,
+                    memberCount = memberPeople.Count
+                };
+            });
+
+            return Ok(result);
+        }
+
+        [Authorize]
+        [HttpPost("fives-groups")]
+        public async Task<IActionResult> CreateFiveSGroup([FromBody] CreateFiveSGroupDto dto)
+        {
+            var denied = await EnsureAuditorAsync();
+            if (denied != null) return denied;
+
+            if (string.IsNullOrWhiteSpace(dto.Department) ||
+                string.IsNullOrWhiteSpace(dto.Name))
+            {
+                return BadRequest(new { message = "Department and group name are required." });
+            }
+
+            if (dto.MemberIds == null || dto.MemberIds.Count == 0)
+            {
+                return BadRequest(new { message = "Select at least one staff member." });
+            }
+
+            var memberIds = dto.MemberIds.Distinct().ToList();
+            var validUsers = await _context.Users
+                .AsNoTracking()
+                .Where(u =>
+                    memberIds.Contains(u.UserId) &&
+                    u.Department == dto.Department)
+                .Select(u => u.UserId)
+                .ToListAsync();
+
+            if (validUsers.Count != memberIds.Count)
+            {
+                return BadRequest(new
+                {
+                    message = "All members must belong to the selected department."
+                });
+            }
+
+            var alreadyAssigned = await _context.FiveSGroupMembers
+                .AsNoTracking()
+                .Where(m =>
+                    memberIds.Contains(m.UserId) &&
+                    _context.FiveSGroups.Any(g =>
+                        g.Id == m.GroupId &&
+                        g.IsActive &&
+                        g.Department == dto.Department))
+                .Select(m => m.UserId)
+                .Distinct()
+                .ToListAsync();
+
+            if (alreadyAssigned.Count > 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Some staff are already in another active group for this department.",
+                    userIds = alreadyAssigned
+                });
+            }
+
+            var group = new FiveSGroup
+            {
+                Department = dto.Department.Trim(),
+                Name = dto.Name.Trim(),
+                CreatedAt = DateTime.UtcNow,
+                IsActive = true
+            };
+
+            _context.FiveSGroups.Add(group);
+            await _context.SaveChangesAsync();
+
+            foreach (var id in memberIds)
+            {
+                _context.FiveSGroupMembers.Add(new FiveSGroupMember
+                {
+                    GroupId = group.Id,
+                    UserId = id
+                });
+            }
+
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                message = "Group created successfully.",
+                id = group.Id
+            });
+        }
+
+        [Authorize]
+        [HttpDelete("fives-groups/{id}")]
+        public async Task<IActionResult> DeactivateFiveSGroup(int id)
+        {
+            var denied = await EnsureAuditorAsync();
+            if (denied != null) return denied;
+
+            var group = await _context.FiveSGroups.FirstOrDefaultAsync(g => g.Id == id);
+            if (group == null)
+                return NotFound(new { message = "Group not found." });
+
+            group.IsActive = false;
+            await _context.SaveChangesAsync();
+
+            return Ok(new { message = "Group deactivated." });
+        }
+
+        [Authorize]
+        [HttpGet("fives-history")]
+        public async Task<IActionResult> GetFiveSHistory(
+            [FromQuery] string? department,
+            [FromQuery] int? year,
+            [FromQuery] int? month)
+        {
+            var denied = await EnsureAuditorAsync();
+            if (denied != null) return denied;
+
+            var query = _context.FiveSPoints.AsNoTracking().AsQueryable();
+
+            if (!string.IsNullOrWhiteSpace(department))
+                query = query.Where(x => x.Department == department);
+
+            if (year.HasValue)
+                query = query.Where(x => x.Year == year.Value);
+
+            if (month.HasValue)
+                query = query.Where(x => x.Month == month.Value);
+
+            var rows = await query
+                .OrderByDescending(x => x.Year)
+                .ThenByDescending(x => x.Month)
+                .ThenBy(x => x.Week)
+                .ThenBy(x => x.GroupId)
+                .ToListAsync();
+
+            var groupIds = rows
+                .Where(r => r.GroupId.HasValue)
+                .Select(r => r.GroupId!.Value)
+                .Distinct()
+                .ToList();
+
+            var groups = await _context.FiveSGroups
+                .AsNoTracking()
+                .Where(g => groupIds.Contains(g.Id))
+                .ToDictionaryAsync(g => g.Id, g => g.Name);
+
+            var result = rows.Select(r => new
+            {
+                id = r.Id,
+                department = r.Department,
+                year = r.Year,
+                month = r.Month,
+                period = r.Week,
+                groupId = r.GroupId,
+                groupName = r.GroupId.HasValue && groups.ContainsKey(r.GroupId.Value)
+                    ? groups[r.GroupId.Value]
+                    : "Department",
+                points = r.Points
+            });
+
+            return Ok(result);
+        }
+
+        [Authorize]
+        [HttpPost("fiveSpoints")]
+        public async Task<IActionResult> SaveWeekly5S([FromBody] SaveFiveSPointsDto model)
+        {
+            var denied = await EnsureAuditorAsync();
+            if (denied != null) return denied;
+
+            if (string.IsNullOrWhiteSpace(model.Department))
+                return BadRequest(new { message = "Department is required." });
+
+            if (model.Month < 1 || model.Month > 12)
+                return BadRequest(new { message = "Invalid month." });
+
+            if (model.Period != 1 && model.Period != 2)
+                return BadRequest(new { message = "Period must be 1 or 2 (bi-month)." });
+
+            if (model.GroupId <= 0)
+                return BadRequest(new { message = "Select a department group." });
+
+            if (model.Points < 0 || model.Points > 100)
+                return BadRequest(new { message = "Points must be between 0 and 100." });
+
+            var year = model.Year > 0 ? model.Year : DateTime.Now.Year;
+
+            var group = await _context.FiveSGroups
+                .AsNoTracking()
+                .FirstOrDefaultAsync(g =>
+                    g.Id == model.GroupId &&
+                    g.IsActive &&
+                    g.Department == model.Department);
+
+            if (group == null)
+            {
+                return BadRequest(new
+                {
+                    message = "Group not found for this department."
                 });
             }
 
             var existing = await _context.FiveSPoints
                 .FirstOrDefaultAsync(x =>
                     x.Department == model.Department &&
-                    x.Year == model.Year &&
+                    x.Year == year &&
                     x.Month == model.Month &&
-                    x.Week == model.Week);
+                    x.Week == model.Period &&
+                    x.GroupId == model.GroupId);
 
             if (existing != null)
             {
@@ -2189,7 +2424,15 @@ public async Task<IActionResult> UpdateTaskStatus(
             }
             else
             {
-                _context.FiveSPoints.Add(model);
+                _context.FiveSPoints.Add(new FiveSPoints
+                {
+                    Department = model.Department.Trim(),
+                    Year = year,
+                    Month = model.Month,
+                    Week = model.Period,
+                    GroupId = model.GroupId,
+                    Points = model.Points
+                });
             }
 
             await _context.SaveChangesAsync();

@@ -379,6 +379,8 @@ namespace staff_work_tracking.Controllers
                 {
             new Claim("UserId", user.UserId.ToString()),
             new Claim("Role", user.Role),
+            new Claim("Department", user.Department ?? string.Empty),
+            new Claim("Name", user.Name ?? string.Empty),
 
         }),
                 Expires = DateTime.UtcNow.AddYears(1),

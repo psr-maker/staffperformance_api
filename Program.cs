@@ -68,9 +68,10 @@ builder.Services.AddScoped<NotificationService>();
 
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
+    // Fixed version avoids an extra RDS round-trip on every API start.
     options.UseMySql(
         builder.Configuration.GetConnectionString("DefaultConnection"),
-        ServerVersion.AutoDetect(builder.Configuration.GetConnectionString("DefaultConnection"))
+        new MySqlServerVersion(new Version(8, 0, 36))
     );
 });
 builder.Services.Configure<HostOptions>(options =>

@@ -110,8 +110,8 @@ namespace staff_work_tracking.Controllers
         [HttpGet("usersdetails/{adminId}")]
         public async Task<IActionResult> GetAdminDetails(int adminId)
         {
-          
             var admin = await _context.Users
+                .AsNoTracking()
                 .Where(u => u.UserId == adminId)
                 .Select(a => new
                 {
@@ -129,26 +129,31 @@ namespace staff_work_tracking.Controllers
             if (admin == null)
                 return NotFound("Manager not found");
 
-            var totalEmployees = await _context.Users.CountAsync(u =>
-                u.Department == admin.Department 
-            );
+            var prefix = adminId + "-";
 
-          
-            var totalTasksAssignedTo = await _context.TaskMembers.CountAsync(tm =>
-                tm.Assign_To.StartsWith(adminId + "-")
-            );
+            var totalEmployeesTask = _context.Users
+                .AsNoTracking()
+                .CountAsync(u => u.Department == admin.Department);
 
-          
-            var totalTasksAssignedBy = await _context.TaskMembers.CountAsync(tm =>
-                tm.Assign_By.StartsWith(adminId + "-")
-            );
+            var totalTasksAssignedToTask = _context.TaskMembers
+                .AsNoTracking()
+                .CountAsync(tm => tm.Assign_To.StartsWith(prefix));
+
+            var totalTasksAssignedByTask = _context.TaskMembers
+                .AsNoTracking()
+                .CountAsync(tm => tm.Assign_By.StartsWith(prefix));
+
+            await Task.WhenAll(
+                totalEmployeesTask,
+                totalTasksAssignedToTask,
+                totalTasksAssignedByTask);
 
             return Ok(new
             {
                 admin,
-                totalEmployees,
-                totalTasksAssignedTo,
-                totalTasksAssignedBy
+                totalEmployees = await totalEmployeesTask,
+                totalTasksAssignedTo = await totalTasksAssignedToTask,
+                totalTasksAssignedBy = await totalTasksAssignedByTask
             });
         }
 

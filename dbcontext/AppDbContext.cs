@@ -26,6 +26,8 @@ namespace staff_work_tracking.Data
         public DbSet<Notification> Notifications { get; set; }
         public DbSet<MonthlyProductivity> MonthlyProductivity { get; set; }
         public DbSet<FiveSPoints> FiveSPoints { get; set; }
+        public DbSet<FiveSGroup> FiveSGroups { get; set; }
+        public DbSet<FiveSGroupMember> FiveSGroupMembers { get; set; }
         public DbSet<QualityMetrics> QualityMetrics { get; set; }
         public DbSet<LeaveForm> LeaveForm { get; set; }
         public DbSet<PermissionForm> PermissionForm { get; set; }
