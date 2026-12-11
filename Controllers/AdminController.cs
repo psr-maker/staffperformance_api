@@ -2198,32 +2198,32 @@ public async Task<IActionResult> UpdateTaskStatus(
 
         private static string FiveSDbErrorMessage(Exception ex)
         {
+            // Always prefer the real MySQL/EF message — do not hide it behind a wrong "tables missing" text.
             var text = (ex.InnerException?.Message ?? ex.Message) ?? string.Empty;
-            if (text.Contains("GroupId", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("Unknown column", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(text))
+                return "5S operation failed.";
+
+            if (text.Contains("Unknown column", StringComparison.OrdinalIgnoreCase) &&
+                text.Contains("GroupId", StringComparison.OrdinalIgnoreCase))
             {
-                return "FiveSPoints.GroupId column is missing. Run Scripts/add_fives_groups.sql on AWS RDS, then retry.";
+                return "FiveSPoints is missing column GroupId. Run: ALTER TABLE FiveSPoints ADD COLUMN GroupId INT NULL;";
             }
 
-            if (text.Contains("FiveSGroups", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("FiveSGroupMembers", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("doesn't exist", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("Unknown table", StringComparison.OrdinalIgnoreCase) ||
-                (text.Contains("Table", StringComparison.OrdinalIgnoreCase) &&
-                 text.Contains("exist", StringComparison.OrdinalIgnoreCase)))
+            if (text.Contains("Unknown table", StringComparison.OrdinalIgnoreCase) ||
+                (text.Contains("doesn't exist", StringComparison.OrdinalIgnoreCase) &&
+                 text.Contains("Table", StringComparison.OrdinalIgnoreCase)))
             {
-                return "5S group tables are missing on the database. Run Scripts/add_fives_groups.sql on AWS RDS, then retry.";
+                return $"Database object missing: {text}";
             }
 
-            return string.IsNullOrWhiteSpace(text)
-                ? "5S group operation failed."
-                : text;
+            return text;
         }
 
         private static int _fiveSSchemaReady = 0;
 
         /// <summary>
-        /// Creates 5S tables / GroupId column if missing (fixes 500 on save when RDS schema is behind).
+        /// Soft schema check: if tables already work, do nothing.
+        /// Only adds GroupId when missing. Never fails the request just because CREATE is denied.
         /// </summary>
         private async Task EnsureFiveSSchemaAsync()
         {
@@ -2232,7 +2232,23 @@ public async Task<IActionResult> UpdateTaskStatus(
 
             try
             {
-                await _context.Database.ExecuteSqlRawAsync(@"
+                // If we can read groups, tables exist — skip CREATE (avoids false "missing table" when CREATE is denied).
+                var groupsOk = false;
+                try
+                {
+                    _ = await _context.FiveSGroups.AsNoTracking().Select(g => g.Id).Take(1).ToListAsync();
+                    groupsOk = true;
+                }
+                catch
+                {
+                    groupsOk = false;
+                }
+
+                if (!groupsOk)
+                {
+                    try
+                    {
+                        await _context.Database.ExecuteSqlRawAsync(@"
 CREATE TABLE IF NOT EXISTS FiveSGroups (
   Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   Department VARCHAR(255) NOT NULL,
@@ -2240,41 +2256,45 @@ CREATE TABLE IF NOT EXISTS FiveSGroups (
   CreatedAt DATETIME(6) NOT NULL,
   IsActive TINYINT(1) NOT NULL DEFAULT 1
 );");
-
-                await _context.Database.ExecuteSqlRawAsync(@"
+                        await _context.Database.ExecuteSqlRawAsync(@"
 CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
   Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   GroupId INT NOT NULL,
   UserId INT NOT NULL
 );");
+                    }
+                    catch
+                    {
+                        // Tables may already exist under another casing / no CREATE privilege.
+                    }
+                }
 
-                await _context.Database.ExecuteSqlRawAsync(@"
-CREATE TABLE IF NOT EXISTS FiveSPoints (
-  Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  Department VARCHAR(255) NOT NULL,
-  Year INT NOT NULL,
-  Month INT NOT NULL,
-  Week INT NOT NULL DEFAULT 0,
-  GroupId INT NULL,
-  Points DECIMAL(10,2) NOT NULL DEFAULT 0
-);");
-
-                // Add GroupId on older FiveSPoints tables (ignore if already present).
+                // Ensure FiveSPoints.GroupId is readable; if not, try ADD COLUMN.
                 try
                 {
-                    await _context.Database.ExecuteSqlRawAsync(
-                        "ALTER TABLE FiveSPoints ADD COLUMN GroupId INT NULL");
+                    await _context.FiveSPoints
+                        .AsNoTracking()
+                        .Select(x => x.GroupId)
+                        .Take(1)
+                        .ToListAsync();
                 }
                 catch
                 {
-                    // Column already exists — ignore.
+                    try
+                    {
+                        await _context.Database.ExecuteSqlRawAsync(
+                            "ALTER TABLE FiveSPoints ADD COLUMN GroupId INT NULL");
+                    }
+                    catch
+                    {
+                        // Already exists or no ALTER privilege — real save error will surface next.
+                    }
                 }
             }
-            catch
+            finally
             {
-                // Allow retry on next request if schema ensure failed.
-                Interlocked.Exchange(ref _fiveSSchemaReady, 0);
-                throw;
+                // Mark ready even if soft-ensure partially failed; save/query will report the real error.
+                Interlocked.Exchange(ref _fiveSSchemaReady, 1);
             }
         }
 
