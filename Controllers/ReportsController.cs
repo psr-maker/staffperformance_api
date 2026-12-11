@@ -179,6 +179,7 @@ namespace staff.Controllers
 
                 var tasks = await _context.Tasks
                     .Where(t =>
+                        t.ParentTaskCode == null &&
                         t.GoalCode != null &&
                         goalCodes.Contains(t.GoalCode))
                     .ToListAsync();
@@ -914,6 +915,7 @@ namespace staff.Controllers
                             Member = tm
                         })
                     .Where(x =>
+                        x.Task.ParentTaskCode == null &&
                         x.Member.Assign_To != null &&
                         x.Member.Assign_To.StartsWith(employeePrefix) &&
                         x.Task.Created_At >= filterStart &&
@@ -997,6 +999,7 @@ namespace staff.Controllers
                                 Member = tm
                             })
                         .Where(x =>
+                            x.Task.ParentTaskCode == null &&
                             x.Member.Assign_To != null &&
                             x.Member.Assign_To.StartsWith(employeePrefix) &&
                             x.Task.GoalCode != null &&
@@ -1577,6 +1580,7 @@ namespace staff.Controllers
                     .ToList();
 
                 var allTasks = await _context.Tasks
+                    .Where(t => t.ParentTaskCode == null)
                     .ToListAsync();
 
                 var allTaskMembers = await _context.TaskMembers

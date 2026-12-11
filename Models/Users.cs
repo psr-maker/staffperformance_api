@@ -110,6 +110,17 @@ namespace staff
         public TimeSpan? StartTime { get; set; }
 
         public TimeSpan? EndTime { get; set; }
+
+        /// <summary>
+        /// When true, assignees add dated subtasks; main completes only manually after all children are done.
+        /// </summary>
+        public bool AllowSubtasks { get; set; }
+
+        /// <summary>
+        /// Parent task code when this row is a subtask; null for top-level tasks.
+        /// </summary>
+        [MaxLength(10)]
+        public string? ParentTaskCode { get; set; }
     }
     public class TaskMember
     {
@@ -640,7 +651,23 @@ namespace staff
 
         // Quantity shares
         public List<QuantitySplitDto>? QuantitySplits { get; set; }
+
+        /// <summary>
+        /// Opt-in: assignees can add dated subtasks under this main task.
+        /// </summary>
+        public bool AllowSubtasks { get; set; }
     }
+
+    public class CreateSubTaskDto
+    {
+        public string ParentTaskCode { get; set; }
+        public string Task { get; set; }
+        public string Description { get; set; }
+        public string? Priority { get; set; }
+        public DateTime Start_date { get; set; }
+        public DateTime Due_Date { get; set; }
+    }
+
     public class QuantitySplitDto
     {
         public int Quantity { get; set; }

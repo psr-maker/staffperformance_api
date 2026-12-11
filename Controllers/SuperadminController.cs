@@ -204,6 +204,14 @@ namespace staff_work_tracking.Controllers
             // 3. VALIDATE QUANTITY SPLITS
             // =====================================================
 
+            if (dto.AllowSubtasks &&
+                dto.QuantitySplits != null &&
+                dto.QuantitySplits.Any())
+            {
+                return BadRequest(
+                    "Quantity shares cannot be used with Allow Subtasks.");
+            }
+
             if (dto.QuantitySplits != null && dto.QuantitySplits.Any())
             {
                 // Every split must have quantity > 0
@@ -306,7 +314,11 @@ namespace staff_work_tracking.Controllers
 
                 StartTime = dto.StartTime,
 
-                EndTime = dto.EndTime
+                EndTime = dto.EndTime,
+
+                AllowSubtasks = dto.AllowSubtasks,
+
+                ParentTaskCode = null
             };
 
             _context.Tasks.Add(task);
@@ -429,8 +441,11 @@ namespace staff_work_tracking.Controllers
 
             if (goal != null)
             {
+                // Subtasks are excluded from goal rollup (review/score main only).
                 var goalTasks = await _context.Tasks
-                    .Where(t => t.GoalCode == goal.GoalCode)
+                    .Where(t =>
+                        t.GoalCode == goal.GoalCode &&
+                        t.ParentTaskCode == null)
                     .ToListAsync();
 
                 int total = goalTasks.Count;
@@ -2830,9 +2845,24 @@ namespace staff_work_tracking.Controllers
             // 1. GET ALL TASKS
             // =====================================================
 
+            // Top-level only; subtasks appear under parent detail.
             var tasks = await _context.Tasks
+                .Where(t => t.ParentTaskCode == null)
                 .OrderByDescending(t => t.Created_At)
                 .ToListAsync();
+
+            var parentCodes = tasks
+                .Where(t => t.AllowSubtasks)
+                .Select(t => t.TaskCode)
+                .ToList();
+
+            var childRows = parentCodes.Count == 0
+                ? new List<TaskTable>()
+                : await _context.Tasks
+                    .Where(t =>
+                        t.ParentTaskCode != null &&
+                        parentCodes.Contains(t.ParentTaskCode))
+                    .ToListAsync();
 
 
             // =====================================================
@@ -3055,7 +3085,39 @@ namespace staff_work_tracking.Controllers
 
                     startTime = t.StartTime,
 
-                    endTime = t.EndTime
+                    endTime = t.EndTime,
+
+                    allowSubtasks = t.AllowSubtasks,
+
+                    parentTaskCode = t.ParentTaskCode,
+
+                    subtasksTotal = t.AllowSubtasks
+                        ? childRows.Count(c =>
+                            c.ParentTaskCode == t.TaskCode)
+                        : 0,
+
+                    subtasksCompleted = t.AllowSubtasks
+                        ? childRows.Count(c =>
+                            c.ParentTaskCode == t.TaskCode &&
+                            !string.IsNullOrWhiteSpace(c.Status) &&
+                            c.Status.Trim().Equals(
+                                "completed",
+                                StringComparison.OrdinalIgnoreCase))
+                        : 0,
+
+                    canCompleteMain =
+                        !t.AllowSubtasks ||
+                        (t.AllowSubtasks &&
+                         childRows.Count(c =>
+                             c.ParentTaskCode == t.TaskCode) > 0 &&
+                         childRows.Count(c =>
+                             c.ParentTaskCode == t.TaskCode) ==
+                         childRows.Count(c =>
+                             c.ParentTaskCode == t.TaskCode &&
+                             !string.IsNullOrWhiteSpace(c.Status) &&
+                             c.Status.Trim().Equals(
+                                 "completed",
+                                 StringComparison.OrdinalIgnoreCase)))
                 };
             }).ToList();
 
@@ -3437,6 +3499,48 @@ namespace staff_work_tracking.Controllers
                     completedQuantity);
             }
 
+            // =====================================================
+            // 10b. SUBTASKS (children of this main task)
+            // =====================================================
+
+            var childTasks = await _context.Tasks
+                .AsNoTracking()
+                .Where(t => t.ParentTaskCode == taskCode)
+                .OrderBy(t => t.Created_At)
+                .ThenBy(t => t.Due_Date)
+                .ToListAsync();
+
+            static bool IsCompletedStatus(string? status) =>
+                !string.IsNullOrWhiteSpace(status) &&
+                status.Trim().Equals(
+                    "completed",
+                    StringComparison.OrdinalIgnoreCase);
+
+            var subtasks = childTasks.Select(c => new
+            {
+                taskCode = c.TaskCode,
+                task = c.Task,
+                description = c.Description,
+                priority = c.Priority,
+                status = c.Status,
+                createdAt = c.Created_At,
+                dueDate = c.Due_Date,
+                completedDate =
+                    c.Completed_Date == default(DateTime)
+                        ? (DateTime?)null
+                        : c.Completed_Date,
+                parentTaskCode = c.ParentTaskCode
+            }).ToList();
+
+            int subtasksTotal = subtasks.Count;
+            int subtasksCompleted = childTasks.Count(c =>
+                IsCompletedStatus(c.Status));
+
+            bool canCompleteMain =
+                !task.AllowSubtasks ||
+                (subtasksTotal > 0 &&
+                 subtasksCompleted == subtasksTotal);
+
 
             // =====================================================
             // 11. RETURN TASK
@@ -3538,7 +3642,23 @@ namespace staff_work_tracking.Controllers
 
                 startTime = task.StartTime,
 
-                endTime = task.EndTime
+                endTime = task.EndTime,
+
+                // =================================================
+                // SUBTASKS
+                // =================================================
+
+                allowSubtasks = task.AllowSubtasks,
+
+                parentTaskCode = task.ParentTaskCode,
+
+                subtasks,
+
+                subtasksTotal,
+
+                subtasksCompleted,
+
+                canCompleteMain
             });
         }
 
@@ -3928,6 +4048,34 @@ namespace staff_work_tracking.Controllers
             if (task == null) return NotFound("Task not found");
 
             var taskName = task.Task;
+
+            // Delete child subtasks first (and their members).
+            var childTasks = await _context.Tasks
+                .Where(t => t.ParentTaskCode == taskCode)
+                .ToListAsync();
+
+            var childCodes = childTasks
+                .Select(c => c.TaskCode)
+                .ToList();
+
+            if (childCodes.Count > 0)
+            {
+                var childMembers = await _context.TaskMembers
+                    .Where(tm => childCodes.Contains(tm.TaskCode))
+                    .ToListAsync();
+
+                if (childMembers.Count > 0)
+                    _context.TaskMembers.RemoveRange(childMembers);
+
+                var childSplits = await _context.TaskQuantitySplit
+                    .Where(s => childCodes.Contains(s.TaskCode))
+                    .ToListAsync();
+
+                if (childSplits.Count > 0)
+                    _context.TaskQuantitySplit.RemoveRange(childSplits);
+
+                _context.Tasks.RemoveRange(childTasks);
+            }
 
             // ✅ Get members BEFORE deleting
             var members = await _context.TaskMembers

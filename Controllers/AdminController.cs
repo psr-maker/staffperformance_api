@@ -450,12 +450,27 @@ namespace staff.Controllers
         [HttpGet("userstaskslist/{adminId}")]
         public async Task<IActionResult> GetAdminTasks(int adminId)
         {
+            // Top-level tasks only; subtasks live under the main task detail.
             var tasks = await _context.Tasks
+                .Where(t => t.ParentTaskCode == null)
                 .OrderByDescending(t => t.Created_At)
                 .ToListAsync();
 
             var taskMembers = await _context.TaskMembers.ToListAsync();
             var users = await _context.Users.ToListAsync();
+
+            var parentCodes = tasks
+                .Where(t => t.AllowSubtasks)
+                .Select(t => t.TaskCode)
+                .ToList();
+
+            var childRows = parentCodes.Count == 0
+                ? new List<TaskTable>()
+                : await _context.Tasks
+                    .Where(t =>
+                        t.ParentTaskCode != null &&
+                        parentCodes.Contains(t.ParentTaskCode))
+                    .ToListAsync();
 
             var result = tasks
                 .Where(t =>
@@ -484,6 +499,18 @@ namespace staff.Controllers
                             };
                         })
                         .FirstOrDefault();
+
+                    int subtasksTotal = t.AllowSubtasks
+                        ? childRows.Count(c => c.ParentTaskCode == t.TaskCode)
+                        : 0;
+                    int subtasksCompleted = t.AllowSubtasks
+                        ? childRows.Count(c =>
+                            c.ParentTaskCode == t.TaskCode &&
+                            !string.IsNullOrWhiteSpace(c.Status) &&
+                            c.Status.Trim().Equals(
+                                "completed",
+                                StringComparison.OrdinalIgnoreCase))
+                        : 0;
 
                     return new
                     {
@@ -517,7 +544,16 @@ namespace staff.Controllers
                                 };
                             })
                             .Where(x => x != null)
-                            .ToList()
+                            .ToList(),
+
+                        allowSubtasks = t.AllowSubtasks,
+                        parentTaskCode = t.ParentTaskCode,
+                        subtasksTotal,
+                        subtasksCompleted,
+                        canCompleteMain =
+                            !t.AllowSubtasks ||
+                            (subtasksTotal > 0 &&
+                             subtasksCompleted == subtasksTotal)
                     };
                 })
                 .ToList();
@@ -528,6 +564,183 @@ namespace staff.Controllers
                 totalTasks = result.Count,
                 result
             });
+        }
+
+        /// <summary>
+        /// Assignee creates a dated subtask under a main task that allows subtasks.
+        /// </summary>
+        [Authorize]
+        [HttpPost("create-subtask")]
+        public async Task<IActionResult> CreateSubTask([FromBody] CreateSubTaskDto dto)
+        {
+            try
+            {
+                var userIdClaim = User.FindFirst("UserId");
+                if (userIdClaim == null ||
+                    !int.TryParse(userIdClaim.Value, out int userId))
+                {
+                    return Unauthorized("Invalid token or UserId.");
+                }
+
+                var user = await _context.Users
+                    .FirstOrDefaultAsync(u => u.UserId == userId);
+
+                if (user == null)
+                    return NotFound("User not found.");
+
+                if (dto == null)
+                    return BadRequest("Request data is required.");
+
+                if (string.IsNullOrWhiteSpace(dto.ParentTaskCode))
+                    return BadRequest("ParentTaskCode is required.");
+
+                if (string.IsNullOrWhiteSpace(dto.Task))
+                    return BadRequest("Subtask title is required.");
+
+                if (dto.Due_Date.Date < dto.Start_date.Date)
+                    return BadRequest("Due date cannot be before start date.");
+
+                var parent = await _context.Tasks
+                    .FirstOrDefaultAsync(t => t.TaskCode == dto.ParentTaskCode);
+
+                if (parent == null)
+                    return NotFound("Main task not found.");
+
+                if (!parent.AllowSubtasks)
+                {
+                    return BadRequest(
+                        "This task does not allow subtasks.");
+                }
+
+                if (!string.IsNullOrWhiteSpace(parent.ParentTaskCode))
+                {
+                    return BadRequest(
+                        "Cannot add a subtask under another subtask.");
+                }
+
+                if (!string.IsNullOrWhiteSpace(parent.Status) &&
+                    parent.Status.Trim().Equals(
+                        "completed",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return BadRequest(
+                        "Cannot add subtasks to a completed main task.");
+                }
+
+                var parentMember = await _context.TaskMembers
+                    .FirstOrDefaultAsync(tm =>
+                        tm.TaskCode == parent.TaskCode &&
+                        !string.IsNullOrWhiteSpace(tm.Assign_To) &&
+                        tm.Assign_To.StartsWith(userId + "-"));
+
+                if (parentMember == null)
+                {
+                    return BadRequest(
+                        "Only assignees of the main task can add subtasks.");
+                }
+
+                var parentStart = parent.Created_At.Date;
+                var parentDue = parent.Due_Date.Date;
+                if (dto.Start_date.Date < parentStart ||
+                    dto.Due_Date.Date > parentDue)
+                {
+                    return BadRequest(new
+                    {
+                        message =
+                            "Subtask dates must fall within the main task date range.",
+                        mainStart = parentStart,
+                        mainDue = parentDue
+                    });
+                }
+
+                int nextTaskId =
+                    (await _context.Tasks.MaxAsync(t => (int?)t.Id) ?? 0) + 1;
+                string taskCode = "T" + nextTaskId;
+
+                var priority = string.IsNullOrWhiteSpace(dto.Priority)
+                    ? parent.Priority
+                    : dto.Priority.Trim();
+
+                var subtask = new TaskTable
+                {
+                    TaskCode = taskCode,
+                    Task = dto.Task.Trim(),
+                    Description = dto.Description?.Trim() ?? "",
+                    Priority = priority,
+                    Status = "Not Started",
+                    Created_At = dto.Start_date,
+                    Due_Date = dto.Due_Date,
+                    Members = 1,
+                    PerformanceType = "Default",
+                    Quantity = null,
+                    CompletedQuantity = 0,
+                    AllowSubtasks = false,
+                    ParentTaskCode = parent.TaskCode,
+                    GoalCode = null
+                };
+
+                _context.Tasks.Add(subtask);
+                await _context.SaveChangesAsync();
+
+                // Copy all main-task assignees so any of them can complete the subtask.
+                var parentMembers = await _context.TaskMembers
+                    .Where(tm =>
+                        tm.TaskCode == parent.TaskCode &&
+                        !string.IsNullOrWhiteSpace(tm.Assign_To))
+                    .ToListAsync();
+
+                int tmCounter =
+                    (await _context.TaskMembers.MaxAsync(tm => (int?)tm.Id) ?? 0) + 1;
+
+                var assignBy = parentMember.Assign_By;
+                if (string.IsNullOrWhiteSpace(assignBy))
+                    assignBy = $"{user.UserId}-{user.Name}";
+
+                var seenAssignees = new HashSet<string>(
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var pm in parentMembers)
+                {
+                    var assignTo = pm.Assign_To!.Trim();
+                    if (!seenAssignees.Add(assignTo))
+                        continue;
+
+                    _context.TaskMembers.Add(new TaskMember
+                    {
+                        TMCode = "TM" + tmCounter++,
+                        TaskCode = taskCode,
+                        Assign_To = assignTo,
+                        Assign_By = assignBy,
+                        UserStatus = "Not Started",
+                        Assigned_At = DateTime.Now,
+                        SplitId = null
+                    });
+                }
+
+                subtask.Members = seenAssignees.Count;
+                await _context.SaveChangesAsync();
+
+                return Ok(new
+                {
+                    message = "Subtask created successfully.",
+                    taskCode,
+                    parentTaskCode = parent.TaskCode,
+                    task = subtask.Task,
+                    description = subtask.Description,
+                    priority = subtask.Priority,
+                    status = subtask.Status,
+                    createdAt = subtask.Created_At,
+                    dueDate = subtask.Due_Date
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    message = "An error occurred while creating the subtask.",
+                    error = ex.Message
+                });
+            }
         }
 
 
@@ -1107,6 +1320,39 @@ public async Task<IActionResult> UpdateTaskStatus(
                 if (task == null)
                     return NotFound("Task not found.");
 
+                // Main task with AllowSubtasks: complete only after all children done.
+                if (isCompleting && task.AllowSubtasks)
+                {
+                    var children = await _context.Tasks
+                        .AsNoTracking()
+                        .Where(t => t.ParentTaskCode == task.TaskCode)
+                        .ToListAsync();
+
+                    if (children.Count == 0)
+                    {
+                        return BadRequest(new
+                        {
+                            message =
+                                "Add and complete subtasks before completing the main task."
+                        });
+                    }
+
+                    bool allChildrenDone = children.All(c =>
+                        !string.IsNullOrWhiteSpace(c.Status) &&
+                        c.Status.Trim().Equals(
+                            "completed",
+                            StringComparison.OrdinalIgnoreCase));
+
+                    if (!allChildrenDone)
+                    {
+                        return BadRequest(new
+                        {
+                            message =
+                                "Complete all subtasks before completing the main task."
+                        });
+                    }
+                }
+
                 // 4. GET CURRENT USER'S TASK MEMBER
                 var taskMember = await _context.TaskMembers
                     .FirstOrDefaultAsync(tm =>
@@ -1360,7 +1606,9 @@ public async Task<IActionResult> UpdateTaskStatus(
                 // =========================================================
                 // 11. UPDATE GOAL
                 // =========================================================
-                if (!string.IsNullOrWhiteSpace(task.GoalCode))
+                // Subtasks do not drive goal rollup; only top-level tasks.
+                if (!string.IsNullOrWhiteSpace(task.GoalCode) &&
+                    string.IsNullOrWhiteSpace(task.ParentTaskCode))
                 {
                     var goal = await _context.Goal
                         .FirstOrDefaultAsync(g =>
@@ -1369,7 +1617,9 @@ public async Task<IActionResult> UpdateTaskStatus(
                     if (goal != null)
                     {
                         var goalTasks = await _context.Tasks
-                            .Where(t => t.GoalCode == goal.GoalCode)
+                            .Where(t =>
+                                t.GoalCode == goal.GoalCode &&
+                                t.ParentTaskCode == null)
                             .ToListAsync();
 
                         int total = goalTasks.Count;
@@ -1523,6 +1773,12 @@ public async Task<IActionResult> UpdateTaskStatus(
 
             if (task == null)
                 return NotFound("Task not found.");
+
+            if (!string.IsNullOrWhiteSpace(task.ParentTaskCode))
+            {
+                return BadRequest(
+                    "Subtasks are not reviewed. Review the main task only.");
+            }
 
             if (!string.Equals(
                 task.Status,
@@ -1858,10 +2114,11 @@ public async Task<IActionResult> UpdateTaskStatus(
                 }
 
                 // =====================================================
-                // GET COMPLETED TASKS
+                // GET COMPLETED TASKS (main tasks only — not subtasks)
                 // =====================================================
                 var tasks = await _context.Tasks
                     .Where(t =>
+                        t.ParentTaskCode == null &&
                         t.Status != null &&
                         t.Status.ToLower() == "completed")
                     .OrderByDescending(t => t.Completed_Date)
