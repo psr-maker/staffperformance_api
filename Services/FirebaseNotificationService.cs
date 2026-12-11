@@ -1,4 +1,5 @@
-﻿using FirebaseAdmin.Messaging;
+﻿
+using FirebaseAdmin.Messaging;
 
 namespace StaffWork_Track.Services
 {
@@ -9,6 +10,11 @@ namespace StaffWork_Track.Services
             string title,
             string body)
         {
+            if (string.IsNullOrWhiteSpace(deviceToken))
+            {
+                throw new ArgumentException("Device token is required.");
+            }
+
             var message = new Message
             {
                 Token = deviceToken,
@@ -25,7 +31,16 @@ namespace StaffWork_Track.Services
                 }
             };
 
-            return await FirebaseMessaging.DefaultInstance.SendAsync(message);
+            try
+            {
+                return await FirebaseMessaging.DefaultInstance.SendAsync(message);
+            }
+            catch (FirebaseMessagingException ex)
+                when (ex.MessagingErrorCode == MessagingErrorCode.Unregistered)
+            {
+                Console.WriteLine("Firebase token is invalid or expired.");
+                throw;
+            }
         }
     }
 }
