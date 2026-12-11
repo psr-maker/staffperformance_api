@@ -2113,8 +2113,15 @@ public async Task<IActionResult> UpdateTaskStatus(
         }
 
 
+        /// <summary>
+        /// 5S points/groups are Auditor-only (Flutter role id 50).
+        /// Users.Role may store the role id ("50") or a role name ("Auditor" / "FiveS").
+        /// </summary>
         private async Task<IActionResult?> EnsureAuditorAsync()
         {
+            // Prefer JWT Role claim (same value Flutter uses), fall back to DB.
+            var roleValue = User.FindFirst("Role")?.Value?.Trim();
+
             var userIdClaim = User.FindFirst("UserId")?.Value;
             if (string.IsNullOrEmpty(userIdClaim) ||
                 !int.TryParse(userIdClaim, out int userId))
@@ -2129,24 +2136,54 @@ public async Task<IActionResult> UpdateTaskStatus(
             if (user == null)
                 return Unauthorized(new { message = "User not found." });
 
-            var roleName = user.Role?.Trim();
-            if (string.IsNullOrEmpty(roleName))
-                return Forbid();
+            if (string.IsNullOrWhiteSpace(roleValue))
+                roleValue = user.Role?.Trim();
 
-            var role = await _context.Roles
-                .AsNoTracking()
-                .FirstOrDefaultAsync(r =>
-                    r.RoleName.ToLower() == roleName.ToLower() &&
-                    r.Status == true);
+            if (string.IsNullOrEmpty(roleValue))
+            {
+                return StatusCode(403, new
+                {
+                    message = "Only Auditor can manage 5S points."
+                });
+            }
+
+            // Resolve Roles row by id first (Users.Role is often "50"), then by name.
+            Roles? role = null;
+            if (int.TryParse(roleValue, out int roleId))
+            {
+                role = await _context.Roles
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(r => r.Id == roleId && r.Status == true);
+            }
 
             if (role == null)
-                return Forbid();
+            {
+                role = await _context.Roles
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(r =>
+                        r.RoleName.ToLower() == roleValue.ToLower() &&
+                        r.Status == true);
+            }
 
-            // Role id 50 (FiveS) or display name Auditor
+            static bool NameLooksLikeAuditor(string? name)
+            {
+                if (string.IsNullOrWhiteSpace(name)) return false;
+                var n = name.Trim().ToLowerInvariant();
+                return n == "auditor"
+                    || n == "fives"
+                    || n == "five s"
+                    || n == "5s"
+                    || n == "5s auditor"
+                    || n.Contains("auditor")
+                    || n.Contains("5s");
+            }
+
+            // Auditor-only: role id 50 (app constant) or Auditor/FiveS naming.
             var isAuditor =
-                string.Equals(role.RoleName, "Auditor", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(roleName, "50", StringComparison.OrdinalIgnoreCase) ||
-                role.Id == 50;
+                roleValue == "50" ||
+                (role != null && role.Id == 50) ||
+                NameLooksLikeAuditor(roleValue) ||
+                NameLooksLikeAuditor(role?.RoleName);
 
             if (!isAuditor)
             {
