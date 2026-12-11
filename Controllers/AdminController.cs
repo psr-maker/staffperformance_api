@@ -2219,85 +2219,6 @@ public async Task<IActionResult> UpdateTaskStatus(
             return text;
         }
 
-        private static int _fiveSSchemaReady = 0;
-
-        /// <summary>
-        /// Soft schema check: if tables already work, do nothing.
-        /// Only adds GroupId when missing. Never fails the request just because CREATE is denied.
-        /// </summary>
-        private async Task EnsureFiveSSchemaAsync()
-        {
-            if (Interlocked.CompareExchange(ref _fiveSSchemaReady, 1, 0) == 1)
-                return;
-
-            try
-            {
-                // If we can read groups, tables exist — skip CREATE (avoids false "missing table" when CREATE is denied).
-                var groupsOk = false;
-                try
-                {
-                    _ = await _context.FiveSGroups.AsNoTracking().Select(g => g.Id).Take(1).ToListAsync();
-                    groupsOk = true;
-                }
-                catch
-                {
-                    groupsOk = false;
-                }
-
-                if (!groupsOk)
-                {
-                    try
-                    {
-                        await _context.Database.ExecuteSqlRawAsync(@"
-CREATE TABLE IF NOT EXISTS FiveSGroups (
-  Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  Department VARCHAR(255) NOT NULL,
-  Name VARCHAR(255) NOT NULL,
-  CreatedAt DATETIME(6) NOT NULL,
-  IsActive TINYINT(1) NOT NULL DEFAULT 1
-);");
-                        await _context.Database.ExecuteSqlRawAsync(@"
-CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
-  Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  GroupId INT NOT NULL,
-  UserId INT NOT NULL
-);");
-                    }
-                    catch
-                    {
-                        // Tables may already exist under another casing / no CREATE privilege.
-                    }
-                }
-
-                // Ensure FiveSPoints.GroupId is readable; if not, try ADD COLUMN.
-                try
-                {
-                    await _context.FiveSPoints
-                        .AsNoTracking()
-                        .Select(x => x.GroupId)
-                        .Take(1)
-                        .ToListAsync();
-                }
-                catch
-                {
-                    try
-                    {
-                        await _context.Database.ExecuteSqlRawAsync(
-                            "ALTER TABLE FiveSPoints ADD COLUMN GroupId INT NULL");
-                    }
-                    catch
-                    {
-                        // Already exists or no ALTER privilege — real save error will surface next.
-                    }
-                }
-            }
-            finally
-            {
-                // Mark ready even if soft-ensure partially failed; save/query will report the real error.
-                Interlocked.Exchange(ref _fiveSSchemaReady, 1);
-            }
-        }
-
         [Authorize]
         [HttpGet("fives-groups")]
         public async Task<IActionResult> GetFiveSGroups([FromQuery] string department)
@@ -2306,8 +2227,6 @@ CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
             {
                 var denied = await EnsureAuditorAsync();
                 if (denied != null) return denied;
-
-                await EnsureFiveSSchemaAsync();
 
                 if (string.IsNullOrWhiteSpace(department))
                     return BadRequest(new { message = "Department is required." });
@@ -2390,8 +2309,6 @@ CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
             {
                 var denied = await EnsureAuditorAsync();
                 if (denied != null) return denied;
-
-                await EnsureFiveSSchemaAsync();
 
                 if (dto == null)
                     return BadRequest(new { message = "Request body is required." });
@@ -2520,8 +2437,6 @@ CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
                 var denied = await EnsureAuditorAsync();
                 if (denied != null) return denied;
 
-                await EnsureFiveSSchemaAsync();
-
                 var query = _context.FiveSPoints.AsNoTracking().AsQueryable();
 
                 if (year.HasValue)
@@ -2618,8 +2533,6 @@ CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
                 var denied = await EnsureAuditorAsync();
                 if (denied != null) return denied;
 
-                await EnsureFiveSSchemaAsync();
-
                 if (model == null)
                     return BadRequest(new { message = "Request body is required." });
 
@@ -2667,7 +2580,6 @@ CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
                 if (existing != null)
                 {
                     existing.Points = model.Points;
-                    existing.Week = 0;
                     existing.Department = department;
                 }
                 else
@@ -2677,7 +2589,6 @@ CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
                         Department = department,
                         Year = year,
                         Month = model.Month,
-                        Week = 0,
                         GroupId = model.GroupId,
                         Points = model.Points
                     });

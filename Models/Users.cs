@@ -333,13 +333,6 @@ namespace staff
         public string Department { get; set; } = string.Empty;
         public int Year { get; set; }
         public int Month { get; set; }
-
-        /// <summary>
-        /// Legacy DB column (old bi-month period). Unused by app; always written as 0.
-        /// Safe to drop from MySQL after API no longer maps it.
-        /// </summary>
-        public int Week { get; set; }
-
         public int? GroupId { get; set; }
         public decimal Points { get; set; }
     }

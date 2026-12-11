@@ -1,7 +1,6 @@
 -- WorkPulse 5S schema (MySQL / AWS RDS)
--- Run once. Department 5S = AVG of group points (not a stored column).
+-- Department 5S = AVG of group points (not stored).
 
--- 1) Groups
 CREATE TABLE IF NOT EXISTS FiveSGroups (
   Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   Department VARCHAR(255) NOT NULL,
@@ -12,7 +11,6 @@ CREATE TABLE IF NOT EXISTS FiveSGroups (
   INDEX IX_FiveSGroups_IsActive (IsActive)
 );
 
--- 2) Group members
 CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
   Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   GroupId INT NOT NULL,
@@ -21,13 +19,12 @@ CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
   INDEX IX_FiveSGroupMembers_UserId (UserId)
 );
 
--- 3) FiveSPoints — create if missing (proper shape)
+-- Proper FiveSPoints (no Week column)
 CREATE TABLE IF NOT EXISTS FiveSPoints (
   Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   Department VARCHAR(255) NOT NULL,
   Year INT NOT NULL,
   Month INT NOT NULL,
-  Week INT NOT NULL DEFAULT 0,
   GroupId INT NULL,
   Points DECIMAL(10,2) NOT NULL DEFAULT 0,
   INDEX IX_FiveSPoints_Dept (Department),
@@ -35,21 +32,8 @@ CREATE TABLE IF NOT EXISTS FiveSPoints (
   INDEX IX_FiveSPoints_GroupId (GroupId)
 );
 
--- Ensure GroupId exists on older FiveSPoints tables
-SET @col_exists := (
-  SELECT COUNT(*)
-  FROM INFORMATION_SCHEMA.COLUMNS
-  WHERE TABLE_SCHEMA = DATABASE()
-    AND TABLE_NAME = 'FiveSPoints'
-    AND COLUMN_NAME = 'GroupId'
-);
+-- If FiveSPoints already exists without GroupId:
+-- ALTER TABLE FiveSPoints ADD COLUMN GroupId INT NULL;
 
-SET @sql := IF(
-  @col_exists = 0,
-  'ALTER TABLE FiveSPoints ADD COLUMN GroupId INT NULL',
-  'SELECT ''GroupId already exists'' AS info'
-);
-
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
+-- If old Week column exists and you want it gone (optional):
+-- ALTER TABLE FiveSPoints DROP COLUMN Week;
