@@ -2220,6 +2220,64 @@ public async Task<IActionResult> UpdateTaskStatus(
                 : text;
         }
 
+        private static int _fiveSSchemaReady = 0;
+
+        /// <summary>
+        /// Creates 5S tables / GroupId column if missing (fixes 500 on save when RDS schema is behind).
+        /// </summary>
+        private async Task EnsureFiveSSchemaAsync()
+        {
+            if (Interlocked.CompareExchange(ref _fiveSSchemaReady, 1, 0) == 1)
+                return;
+
+            try
+            {
+                await _context.Database.ExecuteSqlRawAsync(@"
+CREATE TABLE IF NOT EXISTS FiveSGroups (
+  Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  Department VARCHAR(255) NOT NULL,
+  Name VARCHAR(255) NOT NULL,
+  CreatedAt DATETIME(6) NOT NULL,
+  IsActive TINYINT(1) NOT NULL DEFAULT 1
+);");
+
+                await _context.Database.ExecuteSqlRawAsync(@"
+CREATE TABLE IF NOT EXISTS FiveSGroupMembers (
+  Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  GroupId INT NOT NULL,
+  UserId INT NOT NULL
+);");
+
+                await _context.Database.ExecuteSqlRawAsync(@"
+CREATE TABLE IF NOT EXISTS FiveSPoints (
+  Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  Department VARCHAR(255) NOT NULL,
+  Year INT NOT NULL,
+  Month INT NOT NULL,
+  Week INT NOT NULL DEFAULT 0,
+  GroupId INT NULL,
+  Points DECIMAL(10,2) NOT NULL DEFAULT 0
+);");
+
+                // Add GroupId on older FiveSPoints tables (ignore if already present).
+                try
+                {
+                    await _context.Database.ExecuteSqlRawAsync(
+                        "ALTER TABLE FiveSPoints ADD COLUMN GroupId INT NULL");
+                }
+                catch
+                {
+                    // Column already exists — ignore.
+                }
+            }
+            catch
+            {
+                // Allow retry on next request if schema ensure failed.
+                Interlocked.Exchange(ref _fiveSSchemaReady, 0);
+                throw;
+            }
+        }
+
         [Authorize]
         [HttpGet("fives-groups")]
         public async Task<IActionResult> GetFiveSGroups([FromQuery] string department)
@@ -2229,17 +2287,23 @@ public async Task<IActionResult> UpdateTaskStatus(
                 var denied = await EnsureAuditorAsync();
                 if (denied != null) return denied;
 
+                await EnsureFiveSSchemaAsync();
+
                 if (string.IsNullOrWhiteSpace(department))
                     return BadRequest(new { message = "Department is required." });
 
                 var dept = department.Trim();
-                var groups = await _context.FiveSGroups
+                var allActive = await _context.FiveSGroups
                     .AsNoTracking()
-                    .Where(g =>
-                        g.IsActive &&
-                        g.Department.ToLower() == dept.ToLower())
+                    .Where(g => g.IsActive)
                     .OrderBy(g => g.Name)
                     .ToListAsync();
+                var groups = allActive
+                    .Where(g => string.Equals(
+                        g.Department?.Trim(),
+                        dept,
+                        StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
                 var groupIds = groups.Select(g => g.Id).ToList();
                 var members = groupIds.Count == 0
@@ -2306,6 +2370,8 @@ public async Task<IActionResult> UpdateTaskStatus(
             {
                 var denied = await EnsureAuditorAsync();
                 if (denied != null) return denied;
+
+                await EnsureFiveSSchemaAsync();
 
                 if (dto == null)
                     return BadRequest(new { message = "Request body is required." });
@@ -2434,16 +2500,9 @@ public async Task<IActionResult> UpdateTaskStatus(
                 var denied = await EnsureAuditorAsync();
                 if (denied != null) return denied;
 
-                var query = _context.FiveSPoints.AsNoTracking().AsQueryable();
+                await EnsureFiveSSchemaAsync();
 
-                // Case-insensitive department match (same as save/groups).
-                if (!string.IsNullOrWhiteSpace(department))
-                {
-                    var dept = department.Trim().ToLower();
-                    query = query.Where(x =>
-                        x.Department != null &&
-                        x.Department.ToLower() == dept);
-                }
+                var query = _context.FiveSPoints.AsNoTracking().AsQueryable();
 
                 if (year.HasValue)
                     query = query.Where(x => x.Year == year.Value);
@@ -2458,6 +2517,18 @@ public async Task<IActionResult> UpdateTaskStatus(
                     .ThenBy(x => x.GroupId)
                     .ThenBy(x => x.Id)
                     .ToListAsync();
+
+                // Case-insensitive department filter in memory (MySQL EF safe).
+                if (!string.IsNullOrWhiteSpace(department))
+                {
+                    var dept = department.Trim();
+                    rows = rows
+                        .Where(x => string.Equals(
+                            x.Department?.Trim(),
+                            dept,
+                            StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                }
 
                 var groupIds = rows
                     .Where(r => r.GroupId.HasValue)
@@ -2527,6 +2598,8 @@ public async Task<IActionResult> UpdateTaskStatus(
                 var denied = await EnsureAuditorAsync();
                 if (denied != null) return denied;
 
+                await EnsureFiveSSchemaAsync();
+
                 if (model == null)
                     return BadRequest(new { message = "Request body is required." });
 
@@ -2545,14 +2618,13 @@ public async Task<IActionResult> UpdateTaskStatus(
                 var year = model.Year > 0 ? model.Year : DateTime.Now.Year;
                 var department = model.Department.Trim();
 
+                // Avoid MySQL EF ToLower() translation issues — filter in memory.
                 var group = await _context.FiveSGroups
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(g =>
-                        g.Id == model.GroupId &&
-                        g.IsActive &&
-                        g.Department.ToLower() == department.ToLower());
+                    .FirstOrDefaultAsync(g => g.Id == model.GroupId && g.IsActive);
 
-                if (group == null)
+                if (group == null ||
+                    !string.Equals(group.Department?.Trim(), department, StringComparison.OrdinalIgnoreCase))
                 {
                     return BadRequest(new
                     {
@@ -2561,20 +2633,21 @@ public async Task<IActionResult> UpdateTaskStatus(
                 }
 
                 // One row per department + year + month + group.
-                var existing = await _context.FiveSPoints
+                var candidates = await _context.FiveSPoints
                     .Where(x =>
                         x.Year == year &&
                         x.Month == model.Month &&
-                        x.GroupId == model.GroupId &&
-                        x.Department != null &&
-                        x.Department.ToLower() == department.ToLower())
+                        x.GroupId == model.GroupId)
                     .OrderBy(x => x.Id)
-                    .FirstOrDefaultAsync();
+                    .ToListAsync();
+
+                var existing = candidates.FirstOrDefault(x =>
+                    string.Equals(x.Department?.Trim(), department, StringComparison.OrdinalIgnoreCase));
 
                 if (existing != null)
                 {
                     existing.Points = model.Points;
-                    existing.Week = 0; // legacy unused column
+                    existing.Week = 0;
                     existing.Department = department;
                 }
                 else
@@ -2584,7 +2657,7 @@ public async Task<IActionResult> UpdateTaskStatus(
                         Department = department,
                         Year = year,
                         Month = model.Month,
-                        Week = 0, // legacy unused column
+                        Week = 0,
                         GroupId = model.GroupId,
                         Points = model.Points
                     });
@@ -2593,17 +2666,21 @@ public async Task<IActionResult> UpdateTaskStatus(
                 await _context.SaveChangesAsync();
 
                 // Department 5S = average of each group's points for this month.
-                var groupScores = await _context.FiveSPoints
+                var monthRows = await _context.FiveSPoints
                     .AsNoTracking()
+                    .Where(x => x.Year == year && x.Month == model.Month)
+                    .ToListAsync();
+
+                var groupScores = monthRows
                     .Where(x =>
-                        x.Year == year &&
-                        x.Month == model.Month &&
-                        x.GroupId != null &&
-                        x.Department != null &&
-                        x.Department.ToLower() == department.ToLower())
+                        x.GroupId.HasValue &&
+                        string.Equals(
+                            x.Department?.Trim(),
+                            department,
+                            StringComparison.OrdinalIgnoreCase))
                     .GroupBy(x => x.GroupId!.Value)
                     .Select(g => g.Average(x => x.Points))
-                    .ToListAsync();
+                    .ToList();
 
                 var departmentAverage = groupScores.Count == 0
                     ? 0m
@@ -2619,7 +2696,11 @@ public async Task<IActionResult> UpdateTaskStatus(
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { message = FiveSDbErrorMessage(ex) });
+                return StatusCode(500, new
+                {
+                    message = FiveSDbErrorMessage(ex),
+                    detail = ex.InnerException?.Message ?? ex.Message
+                });
             }
         }
 
