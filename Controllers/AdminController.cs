@@ -2250,15 +2250,20 @@ public async Task<IActionResult> UpdateTaskStatus(
                         .ToListAsync();
 
                 var userIds = members.Select(m => m.UserId).Distinct().ToList();
-                var users = userIds.Count == 0
-                    ? new List<(int UserId, string Name)>()
-                    : (await _context.Users
+                Dictionary<int, string> userNames;
+                if (userIds.Count == 0)
+                {
+                    userNames = new Dictionary<int, string>();
+                }
+                else
+                {
+                    userNames = await _context.Users
                         .AsNoTracking()
                         .Where(u => userIds.Contains(u.UserId))
-                        .Select(u => new { u.UserId, u.Name })
-                        .ToListAsync())
-                        .Select(u => (u.UserId, u.Name ?? string.Empty))
-                        .ToList();
+                        .ToDictionaryAsync(
+                            u => u.UserId,
+                            u => u.Name ?? string.Empty);
+                }
 
                 var result = groups.Select(g =>
                 {
@@ -2266,9 +2271,12 @@ public async Task<IActionResult> UpdateTaskStatus(
                         .Where(m => m.GroupId == g.Id)
                         .Select(m => m.UserId)
                         .ToList();
-                    var memberPeople = users
-                        .Where(u => memberIds.Contains(u.UserId))
-                        .Select(u => new { userId = u.UserId, name = u.Name })
+                    var memberPeople = memberIds
+                        .Select(id => new
+                        {
+                            userId = id,
+                            name = userNames.TryGetValue(id, out var n) ? n : string.Empty
+                        })
                         .ToList();
 
                     return new
@@ -2421,53 +2429,94 @@ public async Task<IActionResult> UpdateTaskStatus(
             [FromQuery] int? year,
             [FromQuery] int? month)
         {
-            var denied = await EnsureAuditorAsync();
-            if (denied != null) return denied;
-
-            var query = _context.FiveSPoints.AsNoTracking().AsQueryable();
-
-            if (!string.IsNullOrWhiteSpace(department))
-                query = query.Where(x => x.Department == department);
-
-            if (year.HasValue)
-                query = query.Where(x => x.Year == year.Value);
-
-            if (month.HasValue)
-                query = query.Where(x => x.Month == month.Value);
-
-            var rows = await query
-                .OrderByDescending(x => x.Year)
-                .ThenByDescending(x => x.Month)
-                .ThenBy(x => x.Week)
-                .ThenBy(x => x.GroupId)
-                .ToListAsync();
-
-            var groupIds = rows
-                .Where(r => r.GroupId.HasValue)
-                .Select(r => r.GroupId!.Value)
-                .Distinct()
-                .ToList();
-
-            var groups = await _context.FiveSGroups
-                .AsNoTracking()
-                .Where(g => groupIds.Contains(g.Id))
-                .ToDictionaryAsync(g => g.Id, g => g.Name);
-
-            var result = rows.Select(r => new
+            try
             {
-                id = r.Id,
-                department = r.Department,
-                year = r.Year,
-                month = r.Month,
-                period = r.Week,
-                groupId = r.GroupId,
-                groupName = r.GroupId.HasValue && groups.ContainsKey(r.GroupId.Value)
-                    ? groups[r.GroupId.Value]
-                    : "Department",
-                points = r.Points
-            });
+                var denied = await EnsureAuditorAsync();
+                if (denied != null) return denied;
 
-            return Ok(result);
+                var query = _context.FiveSPoints.AsNoTracking().AsQueryable();
+
+                // Case-insensitive department match (same as save/groups).
+                if (!string.IsNullOrWhiteSpace(department))
+                {
+                    var dept = department.Trim().ToLower();
+                    query = query.Where(x =>
+                        x.Department != null &&
+                        x.Department.ToLower() == dept);
+                }
+
+                if (year.HasValue)
+                    query = query.Where(x => x.Year == year.Value);
+
+                // month is optional — omit it to return every month for the year.
+                if (month.HasValue && month.Value >= 1 && month.Value <= 12)
+                    query = query.Where(x => x.Month == month.Value);
+
+                var rows = await query
+                    .OrderByDescending(x => x.Year)
+                    .ThenByDescending(x => x.Month)
+                    .ThenBy(x => x.GroupId)
+                    .ThenBy(x => x.Id)
+                    .ToListAsync();
+
+                var groupIds = rows
+                    .Where(r => r.GroupId.HasValue)
+                    .Select(r => r.GroupId!.Value)
+                    .Distinct()
+                    .ToList();
+
+                Dictionary<int, string> groups;
+                if (groupIds.Count == 0)
+                {
+                    groups = new Dictionary<int, string>();
+                }
+                else
+                {
+                    groups = await _context.FiveSGroups
+                        .AsNoTracking()
+                        .Where(g => groupIds.Contains(g.Id))
+                        .ToDictionaryAsync(g => g.Id, g => g.Name);
+                }
+
+                // Per month: department average = avg of each group's points.
+                var monthAvg = rows
+                    .GroupBy(r => new { r.Year, r.Month })
+                    .ToDictionary(
+                        g => (g.Key.Year, g.Key.Month),
+                        g =>
+                        {
+                            var byGroup = g
+                                .GroupBy(x => x.GroupId ?? x.Id)
+                                .Select(gg => gg.Average(x => x.Points))
+                                .ToList();
+                            return byGroup.Count == 0
+                                ? 0m
+                                : Math.Round(byGroup.Average(), 2);
+                        });
+
+                var result = rows.Select(r => new
+                {
+                    id = r.Id,
+                    department = r.Department,
+                    year = r.Year,
+                    month = r.Month,
+                    period = r.Week,
+                    groupId = r.GroupId,
+                    groupName = r.GroupId.HasValue && groups.ContainsKey(r.GroupId.Value)
+                        ? groups[r.GroupId.Value]
+                        : "Department",
+                    points = r.Points,
+                    departmentAverage = monthAvg.TryGetValue((r.Year, r.Month), out var avg)
+                        ? avg
+                        : 0m
+                });
+
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = FiveSDbErrorMessage(ex) });
+            }
         }
 
         [Authorize]
