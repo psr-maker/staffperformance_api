@@ -222,9 +222,9 @@ namespace staff_work_tracking.Controllers
                         "Percent direction must be Increase or Decrease.");
 
                 if (!dto.TargetPercent.HasValue ||
-                    dto.TargetPercent.Value <= 0)
+                    dto.TargetPercent.Value < 0)
                     return BadRequest(
-                        "Target percentage must be greater than 0.");
+                        "Target percentage cannot be negative.");
 
                 if (dto.Quantity.HasValue ||
                     (dto.QuantitySplits != null &&
@@ -747,9 +747,9 @@ namespace staff_work_tracking.Controllers
                         "Percent direction must be Increase or Decrease.");
 
                 if (!model.TargetPercent.HasValue ||
-                    model.TargetPercent.Value <= 0)
+                    model.TargetPercent.Value < 0)
                     return BadRequest(
-                        "Target percentage must be greater than 0.");
+                        "Target percentage cannot be negative.");
 
                 if (model.TargetQuantity.HasValue)
                     return BadRequest(
@@ -1666,9 +1666,9 @@ namespace staff_work_tracking.Controllers
 
                 if (model.TargetPercent.HasValue)
                 {
-                    if (model.TargetPercent.Value <= 0)
+                    if (model.TargetPercent.Value < 0)
                         return BadRequest(
-                            "Target percentage must be greater than 0.");
+                            "Target percentage cannot be negative.");
 
                     goal.TargetPercent =
                         Math.Round(model.TargetPercent.Value, 2);
@@ -3935,9 +3935,9 @@ namespace staff_work_tracking.Controllers
                             "Percent direction must be Increase or Decrease.");
 
                     if (!dto.TargetPercent.HasValue ||
-                        dto.TargetPercent.Value <= 0)
+                        dto.TargetPercent.Value < 0)
                         return BadRequest(
-                            "Target percentage must be greater than 0.");
+                            "Target percentage cannot be negative.");
 
                     if (dto.Quantity.HasValue)
                         return BadRequest(
