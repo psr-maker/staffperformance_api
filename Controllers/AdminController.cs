@@ -422,6 +422,10 @@ namespace staff.Controllers
 
                     status = goal.Status,
                     progress = goal.Progress,
+                    performanceType = goal.PerformanceType,
+                    targetPercent = goal.TargetPercent,
+                    percentDirection = goal.PercentDirection,
+                    achievedPercent = goal.AchievedPercent,
                     goalpoints = goal.Goalpoints,
 
                     createdBy = goal.CreatedBy,
@@ -1029,6 +1033,10 @@ namespace staff.Controllers
 
                         status = g.Status,
                         progress = g.Progress,
+                    performanceType = g.PerformanceType,
+                    targetPercent = g.TargetPercent,
+                    percentDirection = g.PercentDirection,
+                    achievedPercent = g.AchievedPercent,
                         goalpoints = g.Goalpoints,
 
                         createdBy = g.CreatedBy,
@@ -1258,6 +1266,10 @@ namespace staff.Controllers
 
                         status = g.Status,
                         progress = g.Progress,
+                    performanceType = g.PerformanceType,
+                    targetPercent = g.TargetPercent,
+                    percentDirection = g.PercentDirection,
+                    achievedPercent = g.AchievedPercent,
                         goalpoints = g.Goalpoints,
 
                         // New Goal table

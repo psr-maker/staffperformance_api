@@ -107,6 +107,7 @@ namespace staff_work_tracking.Controllers
 
 
 
+
         [HttpGet("usersdetails/{adminId}")]
         public async Task<IActionResult> GetAdminDetails(int adminId)
         {
@@ -131,31 +132,28 @@ namespace staff_work_tracking.Controllers
 
             var prefix = adminId + "-";
 
-            var totalEmployeesTask = _context.Users
+            // Execute database queries sequentially
+            var totalEmployees = await _context.Users
                 .AsNoTracking()
                 .CountAsync(u => u.Department == admin.Department);
 
-            var totalTasksAssignedToTask = _context.TaskMembers
+            var totalTasksAssignedTo = await _context.TaskMembers
                 .AsNoTracking()
                 .CountAsync(tm => tm.Assign_To.StartsWith(prefix));
 
-            var totalTasksAssignedByTask = _context.TaskMembers
+            var totalTasksAssignedBy = await _context.TaskMembers
                 .AsNoTracking()
                 .CountAsync(tm => tm.Assign_By.StartsWith(prefix));
-
-            await Task.WhenAll(
-                totalEmployeesTask,
-                totalTasksAssignedToTask,
-                totalTasksAssignedByTask);
 
             return Ok(new
             {
                 admin,
-                totalEmployees = await totalEmployeesTask,
-                totalTasksAssignedTo = await totalTasksAssignedToTask,
-                totalTasksAssignedBy = await totalTasksAssignedByTask
+                totalEmployees,
+                totalTasksAssignedTo,
+                totalTasksAssignedBy
             });
         }
+
 
 
         [Authorize]
