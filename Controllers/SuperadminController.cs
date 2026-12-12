@@ -204,14 +204,6 @@ namespace staff_work_tracking.Controllers
             // 3. VALIDATE QUANTITY SPLITS
             // =====================================================
 
-            if (dto.AllowSubtasks &&
-                dto.QuantitySplits != null &&
-                dto.QuantitySplits.Any())
-            {
-                return BadRequest(
-                    "Quantity shares cannot be used with Allow Subtasks.");
-            }
-
             if (dto.QuantitySplits != null && dto.QuantitySplits.Any())
             {
                 // Every split must have quantity > 0

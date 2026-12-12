@@ -1424,21 +1424,7 @@ public async Task<IActionResult> UpdateTaskStatus(
                             "Quantity share not found for this member.");
                     }
 
-                    // VALIDATE QUANTITY ONLY WHEN A QUANTITY IS PROVIDED
-                    if (dto.CompletedQuantity.HasValue)
-                    {
-                        if (dto.CompletedQuantity.Value > currentSplit.Quantity)
-                        {
-                            return BadRequest(new
-                            {
-                                message = "Completed quantity cannot exceed your assigned share.",
-                                shareId = currentSplit.Id,
-                                shareQuantity = currentSplit.Quantity,
-                                requestedCompletedQuantity =
-                                    dto.CompletedQuantity.Value
-                            });
-                        }
-                    }
+                    // Extra over the assigned share is allowed (shown as extra on the goal).
 
                     // UPDATE MEMBER STATUS
                     taskMember.UserStatus = requestedStatus;
@@ -1515,16 +1501,7 @@ public async Task<IActionResult> UpdateTaskStatus(
                                 "Completed quantity cannot be negative.");
                         }
 
-                        if (dto.CompletedQuantity.Value > task.Quantity.Value)
-                        {
-                            return BadRequest(new
-                            {
-                                message = "Completed quantity cannot exceed the task quantity.",
-                                quantity = task.Quantity,
-                                requestedCompletedQuantity =
-                                    dto.CompletedQuantity.Value
-                            });
-                        }
+                        // Extra over the task quantity is allowed.
                     }
 
                     // UPDATE CURRENT MEMBER STATUS
@@ -1544,12 +1521,6 @@ public async Task<IActionResult> UpdateTaskStatus(
                         {
                             return BadRequest(
                                 "Completed quantity cannot be negative.");
-                        }
-
-                        if (dto.CompletedQuantity.Value > task.Quantity.Value)
-                        {
-                            return BadRequest(
-                                "Completed quantity cannot exceed the task quantity.");
                         }
 
                         task.CompletedQuantity = dto.CompletedQuantity.Value;
