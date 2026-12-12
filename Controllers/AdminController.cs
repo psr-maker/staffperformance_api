@@ -552,8 +552,7 @@ namespace staff.Controllers
                         subtasksCompleted,
                         canCompleteMain =
                             !t.AllowSubtasks ||
-                            (subtasksTotal > 0 &&
-                             subtasksCompleted == subtasksTotal)
+                            subtasksCompleted == subtasksTotal
                     };
                 })
                 .ToList();
@@ -1328,15 +1327,7 @@ public async Task<IActionResult> UpdateTaskStatus(
                         .Where(t => t.ParentTaskCode == task.TaskCode)
                         .ToListAsync();
 
-                    if (children.Count == 0)
-                    {
-                        return BadRequest(new
-                        {
-                            message =
-                                "Add and complete subtasks before completing the main task."
-                        });
-                    }
-
+                    // No subtasks added: main task can be completed directly.
                     bool allChildrenDone = children.All(c =>
                         !string.IsNullOrWhiteSpace(c.Status) &&
                         c.Status.Trim().Equals(

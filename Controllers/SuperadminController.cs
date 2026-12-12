@@ -3099,10 +3099,7 @@ namespace staff_work_tracking.Controllers
 
                     canCompleteMain =
                         !t.AllowSubtasks ||
-                        (t.AllowSubtasks &&
-                         childRows.Count(c =>
-                             c.ParentTaskCode == t.TaskCode) > 0 &&
-                         childRows.Count(c =>
+                        (childRows.Count(c =>
                              c.ParentTaskCode == t.TaskCode) ==
                          childRows.Count(c =>
                              c.ParentTaskCode == t.TaskCode &&
@@ -3530,8 +3527,7 @@ namespace staff_work_tracking.Controllers
 
             bool canCompleteMain =
                 !task.AllowSubtasks ||
-                (subtasksTotal > 0 &&
-                 subtasksCompleted == subtasksTotal);
+                subtasksCompleted == subtasksTotal;
 
 
             // =====================================================
