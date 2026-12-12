@@ -573,6 +573,10 @@ namespace staff.Controllers
                         completedDate = g.Completed_Date,
                         status = g.Status ?? "",
                         progress = g.Progress,
+                        performanceType = g.PerformanceType,
+                        targetPercent = g.TargetPercent,
+                        percentDirection = g.PercentDirection,
+                        achievedPercent = g.AchievedPercent,
                         goalPoints = g.Goalpoints,
 
                         tasks = tasks
@@ -1272,6 +1276,10 @@ namespace staff.Controllers
                         dueDate = g.DueDate,
                         priority = g.Priority ?? "",
                         progress = g.Progress,
+                        performanceType = g.PerformanceType,
+                        targetPercent = g.TargetPercent,
+                        percentDirection = g.PercentDirection,
+                        achievedPercent = g.AchievedPercent,
                         targetQuantity = g.TargetQuantity,
                         completedQuantity = g.CompletedQuantity ?? 0,
 
@@ -1344,6 +1352,10 @@ namespace staff.Controllers
 
                         status = g.Status ?? "",
                         progress = g.Progress,
+                        performanceType = g.PerformanceType,
+                        targetPercent = g.TargetPercent,
+                        percentDirection = g.PercentDirection,
+                        achievedPercent = g.AchievedPercent,
                         goalPoints = g.Goalpoints,
 
                         targetQuantity = g.TargetQuantity,
@@ -1729,6 +1741,10 @@ namespace staff.Controllers
         completedDate = g.Completed_Date,
 
         progress = g.Progress,
+        performanceType = g.PerformanceType,
+        targetPercent = g.TargetPercent,
+        percentDirection = g.PercentDirection,
+        achievedPercent = g.AchievedPercent,
         points = g.Goalpoints,
 
         targetQuantity = g.TargetQuantity,

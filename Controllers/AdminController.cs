@@ -1693,7 +1693,7 @@ public async Task<IActionResult> UpdateTaskStatus(
                             goal.CompletedQuantity = null;
                         }
 
-                        // UPDATE GOAL ACHIEVED % (average of its tasks' achieved %)
+                        // UPDATE GOAL ACHIEVED % (sum of its tasks' achieved %)
                         var percentValues = goalTasks
                             .Where(t =>
                                 t.AchievedPercent.HasValue &&
@@ -1704,7 +1704,7 @@ public async Task<IActionResult> UpdateTaskStatus(
 
                         goal.AchievedPercent = percentValues.Count == 0
                             ? null
-                            : Math.Round(percentValues.Average(), 2);
+                            : Math.Round(percentValues.Sum(), 2);
 
                         await _context.SaveChangesAsync();
                     }

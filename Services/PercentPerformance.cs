@@ -62,9 +62,22 @@ namespace StaffWork_Track.Services
             var result = Result(direction, target, achieved);
             if (result == null) return 0;
             if (result == "positive") return normalScore;
+            bool decrease = NormalizeDirection(direction) == Decrease;
+
+            // Decrease with a 0% target: every 1% over the target takes
+            // 1 point off 100 (floor 0). Example: achieved 2 => 98%.
+            if (decrease && target!.Value <= 0)
+            {
+                decimal gradual = Math.Max(0m, 100m - achieved!.Value) / 100m;
+                var gradualScore = (int)Math.Round(
+                    normalScore * gradual,
+                    MidpointRounding.AwayFromZero);
+                return Math.Clamp(gradualScore, 0, 100);
+            }
+
             if (target!.Value <= 0 || achieved!.Value <= 0) return 0;
 
-            decimal ratio = NormalizeDirection(direction) == Decrease
+            decimal ratio = decrease
                 ? target.Value / achieved.Value
                 : achieved.Value / target.Value;
 
