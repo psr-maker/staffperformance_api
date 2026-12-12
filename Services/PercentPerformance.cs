@@ -1,0 +1,78 @@
+namespace StaffWork_Track.Services
+{
+    /// <summary>
+    /// Percent performance type: Increase (reach target or above) or
+    /// Decrease (stay at target or below).
+    /// </summary>
+    public static class PercentPerformance
+    {
+        public const string Type = "Percent";
+        public const string Increase = "Increase";
+        public const string Decrease = "Decrease";
+
+        public static bool IsPercent(string? performanceType) =>
+            string.Equals(
+                performanceType?.Trim(),
+                Type,
+                StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Returns Increase / Decrease or null when invalid.</summary>
+        public static string? NormalizeDirection(string? direction)
+        {
+            var value = direction?.Trim();
+            if (string.Equals(value, Increase, StringComparison.OrdinalIgnoreCase))
+                return Increase;
+            if (string.Equals(value, Decrease, StringComparison.OrdinalIgnoreCase))
+                return Decrease;
+            return null;
+        }
+
+        /// <summary>
+        /// Positive when the target is met, Negative when missed.
+        /// Null when there is nothing to judge yet.
+        /// </summary>
+        public static string? Result(
+            string? direction,
+            decimal? target,
+            decimal? achieved)
+        {
+            if (!target.HasValue || !achieved.HasValue) return null;
+            var dir = NormalizeDirection(direction);
+            if (dir == null) return null;
+
+            bool positive = dir == Decrease
+                ? achieved.Value <= target.Value
+                : achieved.Value >= target.Value;
+
+            return positive ? "positive" : "negative";
+        }
+
+        /// <summary>
+        /// Positive keeps the full score. Negative is reduced in proportion
+        /// to the miss, kept within 0-100.
+        /// Increase: score * achieved / target
+        /// Decrease: score * target / achieved
+        /// </summary>
+        public static int ApplyScore(
+            int normalScore,
+            string? direction,
+            decimal? target,
+            decimal? achieved)
+        {
+            var result = Result(direction, target, achieved);
+            if (result == null) return 0;
+            if (result == "positive") return normalScore;
+            if (target!.Value <= 0 || achieved!.Value <= 0) return 0;
+
+            decimal ratio = NormalizeDirection(direction) == Decrease
+                ? target.Value / achieved.Value
+                : achieved.Value / target.Value;
+
+            var scored = (int)Math.Round(
+                normalScore * ratio,
+                MidpointRounding.AwayFromZero);
+
+            return Math.Clamp(scored, 0, 100);
+        }
+    }
+}

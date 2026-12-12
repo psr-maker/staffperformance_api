@@ -546,6 +546,15 @@ namespace staff.Controllers
                             .Where(x => x != null)
                             .ToList(),
 
+                        performanceType = t.PerformanceType,
+                        targetPercent = t.TargetPercent,
+                        percentDirection = t.PercentDirection,
+                        achievedPercent = t.AchievedPercent,
+                        percentResult =
+                            StaffWork_Track.Services.PercentPerformance.Result(
+                                t.PercentDirection,
+                                t.TargetPercent,
+                                t.AchievedPercent),
                         allowSubtasks = t.AllowSubtasks,
                         parentTaskCode = t.ParentTaskCode,
                         subtasksTotal,
@@ -1495,6 +1504,39 @@ public async Task<IActionResult> UpdateTaskStatus(
                         // Extra over the task quantity is allowed.
                     }
 
+                    // PERCENT TASK: achieved % is required on completion.
+                    if (StaffWork_Track.Services.PercentPerformance
+                            .IsPercent(task.PerformanceType) &&
+                        task.TargetPercent.HasValue)
+                    {
+                        if (isCompleting)
+                        {
+                            if (!dto.CompletedPercent.HasValue)
+                            {
+                                return BadRequest(new
+                                {
+                                    message =
+                                        "Achieved percentage is required when completing the task.",
+                                    targetPercent = task.TargetPercent,
+                                    percentDirection = task.PercentDirection
+                                });
+                            }
+
+                            if (dto.CompletedPercent.Value < 0 ||
+                                dto.CompletedPercent.Value > 100000)
+                            {
+                                return BadRequest(
+                                    "Achieved percentage must be between 0 and 100000.");
+                            }
+                        }
+
+                        if (dto.CompletedPercent.HasValue)
+                        {
+                            task.AchievedPercent =
+                                Math.Round(dto.CompletedPercent.Value, 2);
+                        }
+                    }
+
                     // UPDATE CURRENT MEMBER STATUS
                     taskMember.UserStatus = requestedStatus;
 
@@ -1651,6 +1693,19 @@ public async Task<IActionResult> UpdateTaskStatus(
                             goal.CompletedQuantity = null;
                         }
 
+                        // UPDATE GOAL ACHIEVED % (average of its tasks' achieved %)
+                        var percentValues = goalTasks
+                            .Where(t =>
+                                t.AchievedPercent.HasValue &&
+                                StaffWork_Track.Services.PercentPerformance
+                                    .IsPercent(t.PerformanceType))
+                            .Select(t => t.AchievedPercent!.Value)
+                            .ToList();
+
+                        goal.AchievedPercent = percentValues.Count == 0
+                            ? null
+                            : Math.Round(percentValues.Average(), 2);
+
                         await _context.SaveChangesAsync();
                     }
                 }
@@ -1664,6 +1719,14 @@ public async Task<IActionResult> UpdateTaskStatus(
                     taskCode = task.TaskCode,
                     userId = userId,
                     status = task.Status,
+                    targetPercent = task.TargetPercent,
+                    percentDirection = task.PercentDirection,
+                    achievedPercent = task.AchievedPercent,
+                    percentResult =
+                        StaffWork_Track.Services.PercentPerformance.Result(
+                            task.PercentDirection,
+                            task.TargetPercent,
+                            task.AchievedPercent),
                     quantity = task.Quantity,
                     completedQuantity = task.CompletedQuantity,
                     pendingQuantity = task.Quantity.HasValue
@@ -1802,7 +1865,10 @@ public async Task<IActionResult> UpdateTaskStatus(
                 task.EndTime,
                 task.Created_At,
                 assignedQuantity,
-                completedQuantity
+                completedQuantity,
+                task.TargetPercent,
+                task.PercentDirection,
+                task.AchievedPercent
             );
 
             // System points maximum is 90
@@ -2152,7 +2218,10 @@ public async Task<IActionResult> UpdateTaskStatus(
                             task.EndTime,
                             task.Created_At,
                             assignedQuantity,
-                            memberCompletedQuantity);
+                            memberCompletedQuantity,
+                            task.TargetPercent,
+                            task.PercentDirection,
+                            task.AchievedPercent);
 
                         result.Add(new
                         {
@@ -2193,6 +2262,14 @@ public async Task<IActionResult> UpdateTaskStatus(
                                 : (int?)null,
 
                             performanceType = task.PerformanceType,
+                            targetPercent = task.TargetPercent,
+                            percentDirection = task.PercentDirection,
+                            achievedPercent = task.AchievedPercent,
+                            percentResult =
+                                StaffWork_Track.Services.PercentPerformance.Result(
+                                    task.PercentDirection,
+                                    task.TargetPercent,
+                                    task.AchievedPercent),
                             systemPoints = systemPoints,
 
                             reviewed = review != null,
@@ -5874,7 +5951,10 @@ public async Task<IActionResult> UpdateTaskStatus(
     TimeSpan? endTime,
     DateTime startDate,
     int? targetQuantity = null,
-    int? completedQuantity = null)
+    int? completedQuantity = null,
+    decimal? targetPercent = null,
+    string? percentDirection = null,
+    decimal? achievedPercent = null)
         {
             if (completedDate == null)
                 return 0;
@@ -5945,6 +6025,17 @@ public async Task<IActionResult> UpdateTaskStatus(
             // 3. NORMAL TASK SCORE (MAXIMUM 100)
             int normalScore = timeScore + priorityBonus;
             normalScore = Math.Clamp(normalScore, 50, 100);
+
+            // 3b. PERCENT TASK
+            // Positive keeps the full score; negative is reduced in proportion.
+            if (targetPercent.HasValue)
+            {
+                return StaffWork_Track.Services.PercentPerformance.ApplyScore(
+                    normalScore,
+                    percentDirection,
+                    targetPercent,
+                    achievedPercent);
+            }
 
             // 4. NO QUANTITY TASK
             if (!targetQuantity.HasValue)

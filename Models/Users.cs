@@ -71,6 +71,18 @@ namespace staff
         public int? CompletedQuantity { get; set; } = 0;
 
         public int CreatedBy { get; set; }
+
+        /// <summary>Default or Percent.</summary>
+        public string PerformanceType { get; set; } = "Default";
+
+        /// <summary>Percent goals: target % (Increase: reach or exceed, Decrease: stay at or below).</summary>
+        public decimal? TargetPercent { get; set; }
+
+        /// <summary>Increase or Decrease.</summary>
+        public string? PercentDirection { get; set; }
+
+        /// <summary>Average of its tasks' achieved %.</summary>
+        public decimal? AchievedPercent { get; set; }
     }
     public class GoalAssignment
     {
@@ -121,6 +133,15 @@ namespace staff
         /// </summary>
         [MaxLength(10)]
         public string? ParentTaskCode { get; set; }
+
+        /// <summary>Percent tasks: target % to reach (Increase) or stay under (Decrease).</summary>
+        public decimal? TargetPercent { get; set; }
+
+        /// <summary>Increase or Decrease.</summary>
+        public string? PercentDirection { get; set; }
+
+        /// <summary>Percent entered when the task is completed.</summary>
+        public decimal? AchievedPercent { get; set; }
     }
     public class TaskMember
     {
@@ -656,6 +677,10 @@ namespace staff
         /// Opt-in: assignees can add dated subtasks under this main task.
         /// </summary>
         public bool AllowSubtasks { get; set; }
+
+        // Percent performance type
+        public decimal? TargetPercent { get; set; }
+        public string? PercentDirection { get; set; }
     }
 
     public class CreateSubTaskDto
@@ -681,6 +706,9 @@ namespace staff
 
         public int? CompletedQuantity { get; set; }
 
+        // Required when completing a Percent task
+        public decimal? CompletedPercent { get; set; }
+
         // Required when the task has quantity splits
         public int? SplitId { get; set; }
     }
@@ -703,6 +731,9 @@ namespace staff
         public TimeSpan? StartTime { get; set; }
 
         public TimeSpan? EndTime { get; set; }
+
+        public decimal? TargetPercent { get; set; }
+        public string? PercentDirection { get; set; }
     }
     public class UpdateUserDto
     {
@@ -764,6 +795,9 @@ namespace staff
         public DateTime? DueDate { get; set; }
 
         public int? TargetQuantity { get; set; }
+
+        public decimal? TargetPercent { get; set; }
+        public string? PercentDirection { get; set; }
 
         // New assigned staff
         public List<int>? AssignedUserIds { get; set; }
@@ -894,6 +928,11 @@ namespace staff
         public DateTime DueDate { get; set; }
 
         public int? TargetQuantity { get; set; }
+
+        // Percent performance type (Default or Percent)
+        public string? PerformanceType { get; set; }
+        public decimal? TargetPercent { get; set; }
+        public string? PercentDirection { get; set; }
 
         public int? ParentGoalId { get; set; }
 

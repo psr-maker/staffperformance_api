@@ -201,6 +201,39 @@ namespace staff_work_tracking.Controllers
 
 
             // =====================================================
+            // 2b. VALIDATE PERCENT PERFORMANCE
+            // One measure per task: Percent cannot use quantity or shares.
+            // =====================================================
+
+            bool isPercentTask =
+                StaffWork_Track.Services.PercentPerformance
+                    .IsPercent(dto.PerformanceType);
+
+            string? percentDirection = null;
+
+            if (isPercentTask)
+            {
+                percentDirection =
+                    StaffWork_Track.Services.PercentPerformance
+                        .NormalizeDirection(dto.PercentDirection);
+
+                if (percentDirection == null)
+                    return BadRequest(
+                        "Percent direction must be Increase or Decrease.");
+
+                if (!dto.TargetPercent.HasValue ||
+                    dto.TargetPercent.Value <= 0)
+                    return BadRequest(
+                        "Target percentage must be greater than 0.");
+
+                if (dto.Quantity.HasValue ||
+                    (dto.QuantitySplits != null &&
+                     dto.QuantitySplits.Any()))
+                    return BadRequest(
+                        "Quantity and quantity shares cannot be used with a Percent task.");
+            }
+
+            // =====================================================
             // 3. VALIDATE QUANTITY SPLITS
             // =====================================================
 
@@ -310,7 +343,13 @@ namespace staff_work_tracking.Controllers
 
                 AllowSubtasks = dto.AllowSubtasks,
 
-                ParentTaskCode = null
+                ParentTaskCode = null,
+
+                TargetPercent = isPercentTask
+                    ? Math.Round(dto.TargetPercent!.Value, 2)
+                    : (decimal?)null,
+
+                PercentDirection = isPercentTask ? percentDirection : null
             };
 
             _context.Tasks.Add(task);
@@ -688,6 +727,38 @@ namespace staff_work_tracking.Controllers
               
             var goalType = model.GoalType.Trim();
 
+            // Percent performance: optional goal-level target (monthly goals inherit it).
+            bool isPercentGoal =
+                StaffWork_Track.Services.PercentPerformance
+                    .IsPercent(model.PerformanceType);
+
+            string goalPerformanceType = "Default";
+            decimal? goalTargetPercent = null;
+            string? goalPercentDirection = null;
+
+            if (isPercentGoal)
+            {
+                goalPercentDirection =
+                    StaffWork_Track.Services.PercentPerformance
+                        .NormalizeDirection(model.PercentDirection);
+
+                if (goalPercentDirection == null)
+                    return BadRequest(
+                        "Percent direction must be Increase or Decrease.");
+
+                if (!model.TargetPercent.HasValue ||
+                    model.TargetPercent.Value <= 0)
+                    return BadRequest(
+                        "Target percentage must be greater than 0.");
+
+                if (model.TargetQuantity.HasValue)
+                    return BadRequest(
+                        "Quantity cannot be used with a Percent goal.");
+
+                goalPerformanceType = "Percent";
+                goalTargetPercent = Math.Round(model.TargetPercent.Value, 2);
+            }
+
             if (goalType.Equals("Yearly", StringComparison.OrdinalIgnoreCase))
             {
 
@@ -945,6 +1016,9 @@ namespace staff_work_tracking.Controllers
 
                         // OPTIONAL QUANTITY
                         TargetQuantity = model.TargetQuantity,
+                        PerformanceType = goalPerformanceType,
+                        TargetPercent = goalTargetPercent,
+                        PercentDirection = goalPercentDirection,
                         CompletedQuantity = model.TargetQuantity.HasValue
                             ? 0
                             : null,
@@ -1000,6 +1074,9 @@ namespace staff_work_tracking.Controllers
 
                             // OPTIONAL QUANTITY
                             TargetQuantity = monthly.TargetQuantity,
+                            PerformanceType = goalPerformanceType,
+                            TargetPercent = goalTargetPercent,
+                            PercentDirection = goalPercentDirection,
                             CompletedQuantity = monthly.TargetQuantity.HasValue
                                 ? 0
                                 : null,
@@ -1114,6 +1191,11 @@ namespace staff_work_tracking.Controllers
                             goalType = yearlyGoal.GoalType,
 
                             targetQuantity = yearlyGoal.TargetQuantity,
+                            performanceType = yearlyGoal.PerformanceType,
+                            targetPercent = yearlyGoal.TargetPercent,
+                            percentDirection = yearlyGoal.PercentDirection,
+                            achievedPercent = yearlyGoal.AchievedPercent,
+                            percentResult = StaffWork_Track.Services.PercentPerformance.Result(yearlyGoal.PercentDirection, yearlyGoal.TargetPercent, yearlyGoal.AchievedPercent),
                             completedQuantity = yearlyGoal.CompletedQuantity,
 
                             pendingQuantity =
@@ -1134,6 +1216,11 @@ namespace staff_work_tracking.Controllers
                             parentGoalId = g.ParentGoalId,
 
                             targetQuantity = g.TargetQuantity,
+                            performanceType = g.PerformanceType,
+                            targetPercent = g.TargetPercent,
+                            percentDirection = g.PercentDirection,
+                            achievedPercent = g.AchievedPercent,
+                            percentResult = StaffWork_Track.Services.PercentPerformance.Result(g.PercentDirection, g.TargetPercent, g.AchievedPercent),
                             completedQuantity = g.CompletedQuantity,
 
                             pendingQuantity =
@@ -1326,6 +1413,9 @@ namespace staff_work_tracking.Controllers
 
                         // OPTIONAL QUANTITY
                         TargetQuantity = model.TargetQuantity,
+                        PerformanceType = goalPerformanceType,
+                        TargetPercent = goalTargetPercent,
+                        PercentDirection = goalPercentDirection,
                         CompletedQuantity = model.TargetQuantity.HasValue
                             ? 0
                             : null,
@@ -1435,6 +1525,11 @@ namespace staff_work_tracking.Controllers
                             createdBy = monthlyGoal.CreatedBy,
 
                             targetQuantity = monthlyGoal.TargetQuantity,
+                            performanceType = monthlyGoal.PerformanceType,
+                            targetPercent = monthlyGoal.TargetPercent,
+                            percentDirection = monthlyGoal.PercentDirection,
+                            achievedPercent = monthlyGoal.AchievedPercent,
+                            percentResult = StaffWork_Track.Services.PercentPerformance.Result(monthlyGoal.PercentDirection, monthlyGoal.TargetPercent, monthlyGoal.AchievedPercent),
                             completedQuantity = monthlyGoal.CompletedQuantity,
 
                             pendingQuantity =
@@ -1559,6 +1654,37 @@ namespace staff_work_tracking.Controllers
                 }
 
                 goal.DueDate = model.DueDate.Value;
+            }
+
+            // Percent goal: edit target % and direction.
+            if (StaffWork_Track.Services.PercentPerformance
+                    .IsPercent(goal.PerformanceType))
+            {
+                if (model.TargetQuantity.HasValue)
+                    return BadRequest(
+                        "Quantity cannot be used with a Percent goal.");
+
+                if (model.TargetPercent.HasValue)
+                {
+                    if (model.TargetPercent.Value <= 0)
+                        return BadRequest(
+                            "Target percentage must be greater than 0.");
+
+                    goal.TargetPercent =
+                        Math.Round(model.TargetPercent.Value, 2);
+                }
+
+                if (!string.IsNullOrWhiteSpace(model.PercentDirection))
+                {
+                    var dir = StaffWork_Track.Services.PercentPerformance
+                        .NormalizeDirection(model.PercentDirection);
+
+                    if (dir == null)
+                        return BadRequest(
+                            "Percent direction must be Increase or Decrease.");
+
+                    goal.PercentDirection = dir;
+                }
             }
 
             if (model.TargetQuantity.HasValue)
@@ -1963,6 +2089,11 @@ namespace staff_work_tracking.Controllers
                     goalpoints = goal.Goalpoints,
 
                     targetQuantity = goal.TargetQuantity,
+                    performanceType = goal.PerformanceType,
+                    targetPercent = goal.TargetPercent,
+                    percentDirection = goal.PercentDirection,
+                    achievedPercent = goal.AchievedPercent,
+                    percentResult = StaffWork_Track.Services.PercentPerformance.Result(goal.PercentDirection, goal.TargetPercent, goal.AchievedPercent),
                     completedQuantity = goal.CompletedQuantity,
 
                     pendingQuantity =
@@ -2649,6 +2780,11 @@ namespace staff_work_tracking.Controllers
                             goalpoints = monthlyGoal.Goalpoints,
 
                             targetQuantity = monthlyGoal.TargetQuantity,
+                            performanceType = monthlyGoal.PerformanceType,
+                            targetPercent = monthlyGoal.TargetPercent,
+                            percentDirection = monthlyGoal.PercentDirection,
+                            achievedPercent = monthlyGoal.AchievedPercent,
+                            percentResult = StaffWork_Track.Services.PercentPerformance.Result(monthlyGoal.PercentDirection, monthlyGoal.TargetPercent, monthlyGoal.AchievedPercent),
 
                             completedQuantity = monthlyGoal.CompletedQuantity,
 
@@ -2697,6 +2833,11 @@ namespace staff_work_tracking.Controllers
                         goalpoints = yearlyGoal.Goalpoints,
 
                         targetQuantity = yearlyGoal.TargetQuantity,
+                        performanceType = yearlyGoal.PerformanceType,
+                        targetPercent = yearlyGoal.TargetPercent,
+                        percentDirection = yearlyGoal.PercentDirection,
+                        achievedPercent = yearlyGoal.AchievedPercent,
+                        percentResult = StaffWork_Track.Services.PercentPerformance.Result(yearlyGoal.PercentDirection, yearlyGoal.TargetPercent, yearlyGoal.AchievedPercent),
 
                         completedQuantity = yearlyGoal.CompletedQuantity,
 
@@ -2789,6 +2930,11 @@ namespace staff_work_tracking.Controllers
                         goalpoints = monthlyGoal.Goalpoints,
 
                         targetQuantity = monthlyGoal.TargetQuantity,
+                        performanceType = monthlyGoal.PerformanceType,
+                        targetPercent = monthlyGoal.TargetPercent,
+                        percentDirection = monthlyGoal.PercentDirection,
+                        achievedPercent = monthlyGoal.AchievedPercent,
+                        percentResult = StaffWork_Track.Services.PercentPerformance.Result(monthlyGoal.PercentDirection, monthlyGoal.TargetPercent, monthlyGoal.AchievedPercent),
 
                         completedQuantity = monthlyGoal.CompletedQuantity,
 
@@ -3058,6 +3204,15 @@ namespace staff_work_tracking.Controllers
                     // =============================================
 
                     performanceType = t.PerformanceType,
+
+                    targetPercent = t.TargetPercent,
+                    percentDirection = t.PercentDirection,
+                    achievedPercent = t.AchievedPercent,
+                    percentResult =
+                        StaffWork_Track.Services.PercentPerformance.Result(
+                            t.PercentDirection,
+                            t.TargetPercent,
+                            t.AchievedPercent),
 
 
                     // =============================================
@@ -3599,6 +3754,15 @@ namespace staff_work_tracking.Controllers
                 performanceType =
                     task.PerformanceType,
 
+                targetPercent = task.TargetPercent,
+                percentDirection = task.PercentDirection,
+                achievedPercent = task.AchievedPercent,
+                percentResult =
+                    StaffWork_Track.Services.PercentPerformance.Result(
+                        task.PercentDirection,
+                        task.TargetPercent,
+                        task.AchievedPercent),
+
 
                 // =================================================
                 // TOTAL QUANTITY
@@ -3750,6 +3914,37 @@ namespace staff_work_tracking.Controllers
                 }
             }
 
+            // Percent performance: validate before applying any change.
+            bool editToPercent = false;
+            string? editPercentDirection = null;
+
+            if (dto.PerformanceType != null)
+            {
+                editToPercent =
+                    StaffWork_Track.Services.PercentPerformance
+                        .IsPercent(dto.PerformanceType);
+
+                if (editToPercent)
+                {
+                    editPercentDirection =
+                        StaffWork_Track.Services.PercentPerformance
+                            .NormalizeDirection(dto.PercentDirection);
+
+                    if (editPercentDirection == null)
+                        return BadRequest(
+                            "Percent direction must be Increase or Decrease.");
+
+                    if (!dto.TargetPercent.HasValue ||
+                        dto.TargetPercent.Value <= 0)
+                        return BadRequest(
+                            "Target percentage must be greater than 0.");
+
+                    if (dto.Quantity.HasValue)
+                        return BadRequest(
+                            "Quantity cannot be used with a Percent task.");
+                }
+            }
+
             UpdateField("Task", task.Task, dto.Task, () => task.Task = dto.Task);
             UpdateField("Description", task.Description, dto.Description, () => task.Description = dto.Description);
             UpdateField("Priority", task.Priority, dto.Priority, () => task.Priority = dto.Priority);
@@ -3766,6 +3961,32 @@ namespace staff_work_tracking.Controllers
     dto.PerformanceType,
     () => task.PerformanceType = dto.PerformanceType
 );
+
+            if (dto.PerformanceType != null)
+            {
+                if (editToPercent)
+                {
+                    UpdateField(
+                        "TargetPercent",
+                        task.TargetPercent,
+                        dto.TargetPercent,
+                        () => task.TargetPercent =
+                            Math.Round(dto.TargetPercent!.Value, 2));
+
+                    UpdateField(
+                        "PercentDirection",
+                        task.PercentDirection,
+                        editPercentDirection,
+                        () => task.PercentDirection = editPercentDirection);
+                }
+                else
+                {
+                    // Switched away from Percent: clear percent data.
+                    task.TargetPercent = null;
+                    task.PercentDirection = null;
+                    task.AchievedPercent = null;
+                }
+            }
 
             UpdateField(
                 "StartTime",
