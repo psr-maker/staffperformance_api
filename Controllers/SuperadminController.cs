@@ -84,7 +84,7 @@ namespace staff_work_tracking.Controllers
         public async Task<IActionResult> GetAllEmployees()
         {
             var employees = await _context.Users
-                //.Where(u => u.Role == "Staff")
+               // //.Where(u => u.Role == "Staff")
                 .Select(u => new
                 {
                     u.UserId,
