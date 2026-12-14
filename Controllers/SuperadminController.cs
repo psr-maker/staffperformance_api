@@ -3714,7 +3714,13 @@ namespace staff_work_tracking.Controllers
                         status = g.Status,
                         startDate = g.StartDate,
                         dueDate = g.DueDate,
-                        progress = g.Progress
+                        progress = g.Progress,
+                        performanceType = g.PerformanceType,
+                        targetQuantity = g.TargetQuantity,
+                        completedQuantity = g.CompletedQuantity,
+                        targetPercent = g.TargetPercent,
+                        percentDirection = g.PercentDirection,
+                        achievedPercent = g.AchievedPercent
                     })
                     .FirstOrDefaultAsync();
             }
