@@ -3687,6 +3687,38 @@ namespace staff_work_tracking.Controllers
             // 11. RETURN TASK
             // =====================================================
 
+            // Goal this task belongs to (a subtask uses its main task's goal)
+            var taskGoalCode = task.GoalCode;
+            if (string.IsNullOrWhiteSpace(taskGoalCode) &&
+                !string.IsNullOrWhiteSpace(task.ParentTaskCode))
+            {
+                taskGoalCode = await _context.Tasks
+                    .AsNoTracking()
+                    .Where(t => t.TaskCode == task.ParentTaskCode)
+                    .Select(t => t.GoalCode)
+                    .FirstOrDefaultAsync();
+            }
+
+            object? taskGoal = null;
+            if (!string.IsNullOrWhiteSpace(taskGoalCode))
+            {
+                taskGoal = await _context.Goal
+                    .AsNoTracking()
+                    .Where(g => g.GoalCode == taskGoalCode)
+                    .Select(g => new
+                    {
+                        goalCode = g.GoalCode,
+                        title = g.Title,
+                        goalType = g.GoalType,
+                        priority = g.Priority,
+                        status = g.Status,
+                        startDate = g.StartDate,
+                        dueDate = g.DueDate,
+                        progress = g.Progress
+                    })
+                    .FirstOrDefaultAsync();
+            }
+
             return Ok(new
             {
                 taskCode = task.TaskCode,
@@ -3694,6 +3726,8 @@ namespace staff_work_tracking.Controllers
                 task = task.Task,
 
                 goalCode = task.GoalCode,
+
+                goal = taskGoal,
 
                 description = task.Description,
 
