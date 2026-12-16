@@ -394,8 +394,14 @@ namespace staff.Controllers
             // YEAR-WISE TASKS
             // =====================================================
 
+            var yearStart = new DateTime(year, 1, 1);
+            var yearEnd = yearStart.AddYears(1);
+
             var tasks = await _context.Tasks
-                .Where(t => t.Created_At.Year == year)
+                .Where(t =>
+                    t.ParentTaskCode == null &&
+                    t.Created_At < yearEnd &&
+                    t.Due_Date >= yearStart)
                 .ToListAsync();
 
             var completedTasks = tasks
@@ -424,7 +430,7 @@ namespace staff.Controllers
             // =====================================================
 
             var goals = await _context.Goal
-                .Where(g => g.StartDate.Year == year)
+                .Where(g => g.StartDate < yearEnd && g.DueDate >= yearStart)
                 .ToListAsync();
 
             var completedGoals = goals
@@ -572,7 +578,8 @@ namespace staff.Controllers
                 var parents = await _context.Goal
                     .Where(g =>
                         parentIds.Contains(g.Id) &&
-                        g.StartDate.Year == year)
+                        g.StartDate < yearEnd &&
+                        g.DueDate >= yearStart)
                     .ToListAsync();
 
                 deptGoals.AddRange(parents);

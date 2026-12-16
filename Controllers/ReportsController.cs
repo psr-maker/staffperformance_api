@@ -164,36 +164,45 @@ namespace staff.Controllers
 
 
                 // ============================================================
-                // 6. GOAL CODES FOR THIS DEPARTMENT
+                // 7. TASKS ASSIGNED TO THIS DEPARTMENT
+                // Parent tasks only. A task counts when it is assigned to
+                // someone in the department, including tasks with no goal.
                 // ============================================================
 
-                var goalCodes = goals
-                    .Where(g => !string.IsNullOrWhiteSpace(g.GoalCode))
-                    .Select(g => g.GoalCode)
-                    .Distinct()
+                var departmentPrefixes = departmentUserIds
+                    .Select(id => id + "-")
                     .ToList();
 
-                // ============================================================
-                // 7. GET ALL TASKS LINKED TO DEPARTMENT GOALS
-                // ============================================================
+                var taskAssignments = await _context.TaskMembers
+                    .Where(tm => tm.Assign_To != null && tm.TaskCode != null)
+                    .Select(tm => new { tm.TaskCode, tm.Assign_To })
+                    .ToListAsync();
+
+                var departmentTaskCodes = taskAssignments
+                    .Where(tm =>
+                        departmentPrefixes.Any(prefix =>
+                            tm.Assign_To!.StartsWith(prefix)))
+                    .Select(tm => tm.TaskCode!)
+                    .Distinct()
+                    .ToList();
 
                 var tasks = await _context.Tasks
                     .Where(t =>
                         t.ParentTaskCode == null &&
-                        t.GoalCode != null &&
-                        goalCodes.Contains(t.GoalCode))
+                        t.TaskCode != null &&
+                        departmentTaskCodes.Contains(t.TaskCode))
                     .ToListAsync();
 
                 // ============================================================
-                // 8. APPLY OPTIONAL TASK DATE FILTER
+                // 8. TASKS WHOSE DATES FALL IN THE SELECTED RANGE
                 // ============================================================
 
                 if (fromDate.HasValue || toDate.HasValue)
                 {
                     tasks = tasks
                         .Where(t =>
-                            t.Created_At >= rangeStart &&
-                            t.Created_At < rangeEnd)
+                            t.Created_At < rangeEnd &&
+                            t.Due_Date >= rangeStart)
                         .ToList();
                 }
 
@@ -922,8 +931,8 @@ namespace staff.Controllers
                         x.Task.ParentTaskCode == null &&
                         x.Member.Assign_To != null &&
                         x.Member.Assign_To.StartsWith(employeePrefix) &&
-                        x.Task.Created_At >= filterStart &&
-                        x.Task.Created_At < filterEndExclusive)
+                        x.Task.Created_At < filterEndExclusive &&
+                        x.Task.Due_Date >= filterStart)
                     .Select(x => x.Task)
                     .Distinct()
                     .ToListAsync();
@@ -1008,8 +1017,8 @@ namespace staff.Controllers
                             x.Member.Assign_To.StartsWith(employeePrefix) &&
                             x.Task.GoalCode != null &&
                             goalCodes.Contains(x.Task.GoalCode) &&
-                            x.Task.Created_At >= filterStart &&
-                            x.Task.Created_At < filterEndExclusive)
+                            x.Task.Created_At < filterEndExclusive &&
+                            x.Task.Due_Date >= filterStart)
                         .Select(x => x.Task)
                         .Distinct()
                         .ToListAsync();
@@ -1044,7 +1053,7 @@ namespace staff.Controllers
 
                 int overdueTasks = allTasks.Count(t =>
                     !IsCompleted(t.Status) &&
-                    t.Due_Date < now);
+                    t.Due_Date.Date < now.Date);
 
                 double taskCompletionPercent = totalTasks == 0
                     ? 0
@@ -1090,7 +1099,7 @@ namespace staff.Controllers
 
                 int overdueGoals = goals.Count(g =>
                     !IsCompleted(g.Status) &&
-                    g.DueDate < now);
+                    g.DueDate.Date < now.Date);
 
                 double goalCompletionPercent = totalGoals == 0
                     ? 0
