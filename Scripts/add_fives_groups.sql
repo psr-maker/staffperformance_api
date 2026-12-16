@@ -37,3 +37,12 @@ CREATE TABLE IF NOT EXISTS FiveSPoints (
 
 -- If old Week column exists and you want it gone (optional):
 -- ALTER TABLE FiveSPoints DROP COLUMN Week;
+
+-- Group details: zone, floor, team, auditor, leader.
+-- Run this once on the live database before using the new group form.
+ALTER TABLE FiveSGroups
+  ADD COLUMN ZoneNo VARCHAR(50) NULL,
+  ADD COLUMN Floor VARCHAR(50) NULL,
+  ADD COLUMN TeamName VARCHAR(255) NULL,
+  ADD COLUMN AuditorId INT NULL,
+  ADD COLUMN LeaderId INT NULL;

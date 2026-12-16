@@ -376,6 +376,11 @@ namespace staff
         public string Name { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public bool IsActive { get; set; } = true;
+        public string? ZoneNo { get; set; }
+        public string? Floor { get; set; }
+        public string? TeamName { get; set; }
+        public int? AuditorId { get; set; }
+        public int? LeaderId { get; set; }
     }
 
     public class FiveSGroupMember
@@ -390,6 +395,11 @@ namespace staff
         public string Department { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public List<int> MemberIds { get; set; } = new();
+        public string? ZoneNo { get; set; }
+        public string? Floor { get; set; }
+        public string? TeamName { get; set; }
+        public int? AuditorId { get; set; }
+        public int? LeaderId { get; set; }
     }
 
     public class SaveFiveSPointsDto

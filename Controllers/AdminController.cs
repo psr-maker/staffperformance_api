@@ -2541,6 +2541,16 @@ public async Task<IActionResult> UpdateTaskStatus(
                 return "FiveSPoints is missing column GroupId. Run: ALTER TABLE FiveSPoints ADD COLUMN GroupId INT NULL;";
             }
 
+            if (text.Contains("Unknown column", StringComparison.OrdinalIgnoreCase) &&
+                (text.Contains("ZoneNo", StringComparison.OrdinalIgnoreCase) ||
+                 text.Contains("Floor", StringComparison.OrdinalIgnoreCase) ||
+                 text.Contains("TeamName", StringComparison.OrdinalIgnoreCase) ||
+                 text.Contains("AuditorId", StringComparison.OrdinalIgnoreCase) ||
+                 text.Contains("LeaderId", StringComparison.OrdinalIgnoreCase)))
+            {
+                return "FiveSGroups is missing the new group columns. Run the ALTER TABLE for ZoneNo, Floor, TeamName, AuditorId and LeaderId.";
+            }
+
             if (text.Contains("Unknown table", StringComparison.OrdinalIgnoreCase) ||
                 (text.Contains("doesn't exist", StringComparison.OrdinalIgnoreCase) &&
                  text.Contains("Table", StringComparison.OrdinalIgnoreCase)))
@@ -2584,7 +2594,11 @@ public async Task<IActionResult> UpdateTaskStatus(
                         .Where(m => groupIds.Contains(m.GroupId))
                         .ToListAsync();
 
-                var userIds = members.Select(m => m.UserId).Distinct().ToList();
+                var userIds = members.Select(m => m.UserId)
+                    .Concat(groups.Where(g => g.AuditorId.HasValue).Select(g => g.AuditorId!.Value))
+                    .Concat(groups.Where(g => g.LeaderId.HasValue).Select(g => g.LeaderId!.Value))
+                    .Distinct()
+                    .ToList();
                 Dictionary<int, string> userNames;
                 if (userIds.Count == 0)
                 {
@@ -2600,6 +2614,9 @@ public async Task<IActionResult> UpdateTaskStatus(
                             u => u.Name ?? string.Empty);
                 }
 
+                string NameOf(int? id) =>
+                    id.HasValue && userNames.TryGetValue(id.Value, out var n) ? n : string.Empty;
+
                 var result = groups.Select(g =>
                 {
                     var memberIds = members
@@ -2614,11 +2631,19 @@ public async Task<IActionResult> UpdateTaskStatus(
                         })
                         .ToList();
 
+                    var team = string.IsNullOrWhiteSpace(g.TeamName) ? g.Name : g.TeamName;
                     return new
                     {
                         id = g.Id,
                         department = g.Department,
-                        name = g.Name,
+                        name = team,
+                        teamName = team,
+                        zoneNo = g.ZoneNo,
+                        floor = g.Floor,
+                        auditorId = g.AuditorId,
+                        auditorName = NameOf(g.AuditorId),
+                        leaderId = g.LeaderId,
+                        leaderName = NameOf(g.LeaderId),
                         memberIds,
                         members = memberPeople,
                         memberCount = memberPeople.Count
@@ -2645,11 +2670,24 @@ public async Task<IActionResult> UpdateTaskStatus(
                 if (dto == null)
                     return BadRequest(new { message = "Request body is required." });
 
+                var teamName = (dto.TeamName ?? dto.Name ?? string.Empty).Trim();
                 if (string.IsNullOrWhiteSpace(dto.Department) ||
-                    string.IsNullOrWhiteSpace(dto.Name))
+                    string.IsNullOrWhiteSpace(teamName))
                 {
-                    return BadRequest(new { message = "Department and group name are required." });
+                    return BadRequest(new { message = "Area / department and team name are required." });
                 }
+
+                if (string.IsNullOrWhiteSpace(dto.ZoneNo) ||
+                    string.IsNullOrWhiteSpace(dto.Floor))
+                {
+                    return BadRequest(new { message = "Zone no and floor are required." });
+                }
+
+                if (!dto.AuditorId.HasValue || dto.AuditorId.Value <= 0)
+                    return BadRequest(new { message = "Select an auditor." });
+
+                if (!dto.LeaderId.HasValue || dto.LeaderId.Value <= 0)
+                    return BadRequest(new { message = "Select a leader." });
 
                 if (dto.MemberIds == null || dto.MemberIds.Count == 0)
                 {
@@ -2657,30 +2695,33 @@ public async Task<IActionResult> UpdateTaskStatus(
                 }
 
                 var department = dto.Department.Trim();
-                var memberIds = dto.MemberIds.Distinct().ToList();
+                var memberIds = dto.MemberIds
+                    .Append(dto.LeaderId.Value)
+                    .Distinct()
+                    .ToList();
+
+                var peopleIds = memberIds
+                    .Append(dto.AuditorId.Value)
+                    .Distinct()
+                    .ToList();
 
                 var validUsers = await _context.Users
                     .AsNoTracking()
-                    .Where(u =>
-                        memberIds.Contains(u.UserId) &&
-                        u.Department != null &&
-                        u.Department.ToLower() == department.ToLower())
+                    .Where(u => peopleIds.Contains(u.UserId))
                     .Select(u => u.UserId)
                     .ToListAsync();
 
-                if (validUsers.Count != memberIds.Count)
+                if (validUsers.Count != peopleIds.Count)
                 {
                     return BadRequest(new
                     {
-                        message = "All members must belong to the selected department."
+                        message = "Auditor, leader or a member was not found."
                     });
                 }
 
                 var activeGroupIds = await _context.FiveSGroups
                     .AsNoTracking()
-                    .Where(g =>
-                        g.IsActive &&
-                        g.Department.ToLower() == department.ToLower())
+                    .Where(g => g.IsActive)
                     .Select(g => g.Id)
                     .ToListAsync();
 
@@ -2701,7 +2742,7 @@ public async Task<IActionResult> UpdateTaskStatus(
                 {
                     return BadRequest(new
                     {
-                        message = "Some staff are already in another active group for this department.",
+                        message = "Some staff are already in another active 5S group.",
                         userIds = alreadyAssigned
                     });
                 }
@@ -2709,7 +2750,12 @@ public async Task<IActionResult> UpdateTaskStatus(
                 var group = new FiveSGroup
                 {
                     Department = department,
-                    Name = dto.Name.Trim(),
+                    Name = teamName,
+                    TeamName = teamName,
+                    ZoneNo = dto.ZoneNo!.Trim(),
+                    Floor = dto.Floor!.Trim(),
+                    AuditorId = dto.AuditorId,
+                    LeaderId = dto.LeaderId,
                     CreatedAt = DateTime.UtcNow,
                     IsActive = true
                 };
@@ -2926,6 +2972,65 @@ public async Task<IActionResult> UpdateTaskStatus(
                     });
                 }
 
+                // The score also goes to the department of the leader and members,
+                // so those departments receive this group's monthly 5S points.
+                var memberIds = await _context.FiveSGroupMembers
+                    .AsNoTracking()
+                    .Where(m => m.GroupId == model.GroupId)
+                    .Select(m => m.UserId)
+                    .ToListAsync();
+
+                if (group.LeaderId.HasValue && !memberIds.Contains(group.LeaderId.Value))
+                    memberIds.Add(group.LeaderId.Value);
+
+                var memberDepartments = memberIds.Count == 0
+                    ? new List<string>()
+                    : await _context.Users
+                        .AsNoTracking()
+                        .Where(u => memberIds.Contains(u.UserId) && u.Department != null)
+                        .Select(u => u.Department!)
+                        .ToListAsync();
+
+                var targetDepartments = memberDepartments
+                    .Append(department)
+                    .Select(d => d.Trim())
+                    .Where(d => d.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                foreach (var target in targetDepartments)
+                {
+                    if (string.Equals(target, department, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var otherRows = await _context.FiveSPoints
+                        .Where(x =>
+                            x.Year == year &&
+                            x.Month == model.Month &&
+                            x.GroupId == model.GroupId)
+                        .ToListAsync();
+
+                    var other = otherRows.FirstOrDefault(x =>
+                        string.Equals(x.Department?.Trim(), target, StringComparison.OrdinalIgnoreCase));
+
+                    if (other != null)
+                    {
+                        other.Points = model.Points;
+                        other.Department = target;
+                    }
+                    else
+                    {
+                        _context.FiveSPoints.Add(new FiveSPoints
+                        {
+                            Department = target,
+                            Year = year,
+                            Month = model.Month,
+                            GroupId = model.GroupId,
+                            Points = model.Points
+                        });
+                    }
+                }
+
                 await _context.SaveChangesAsync();
 
                 // Department 5S = average of each group's points for this month.
@@ -2954,7 +3059,8 @@ public async Task<IActionResult> UpdateTaskStatus(
                     message = "5S points saved successfully.",
                     groupPoints = model.Points,
                     departmentAverage,
-                    groupsScored = groupScores.Count
+                    groupsScored = groupScores.Count,
+                    departmentsUpdated = targetDepartments
                 });
             }
             catch (Exception ex)
