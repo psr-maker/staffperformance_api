@@ -2719,34 +2719,6 @@ public async Task<IActionResult> UpdateTaskStatus(
                     });
                 }
 
-                var activeGroupIds = await _context.FiveSGroups
-                    .AsNoTracking()
-                    .Where(g => g.IsActive)
-                    .Select(g => g.Id)
-                    .ToListAsync();
-
-                List<int> alreadyAssigned = new();
-                if (activeGroupIds.Count > 0)
-                {
-                    alreadyAssigned = await _context.FiveSGroupMembers
-                        .AsNoTracking()
-                        .Where(m =>
-                            memberIds.Contains(m.UserId) &&
-                            activeGroupIds.Contains(m.GroupId))
-                        .Select(m => m.UserId)
-                        .Distinct()
-                        .ToListAsync();
-                }
-
-                if (alreadyAssigned.Count > 0)
-                {
-                    return BadRequest(new
-                    {
-                        message = "Some staff are already in another active 5S group.",
-                        userIds = alreadyAssigned
-                    });
-                }
-
                 var group = new FiveSGroup
                 {
                     Department = department,
