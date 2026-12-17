@@ -2012,10 +2012,24 @@ public async Task<IActionResult> UpdateTaskStatus(
 
                         if (taskAveragePoints.Count > 0)
                         {
-                            goal.Goalpoints = CalculateGoalPoints(
+                            int goalScore = CalculateGoalPoints(
                                 taskAveragePoints,
                                 goal.Priority,
                                 goal.DueDate);
+
+                            if (StaffWork_Track.Services.PercentPerformance
+                                    .IsPercent(goal.PerformanceType) &&
+                                goal.TargetPercent.HasValue)
+                            {
+                                goalScore = StaffWork_Track.Services
+                                    .PercentPerformance.ApplyScore(
+                                        goalScore,
+                                        goal.PercentDirection,
+                                        goal.TargetPercent,
+                                        goal.AchievedPercent);
+                            }
+
+                            goal.Goalpoints = goalScore;
 
                             await _context.SaveChangesAsync();
                         }
@@ -6141,7 +6155,8 @@ public async Task<IActionResult> UpdateTaskStatus(
             normalScore = Math.Clamp(normalScore, 50, 100);
 
             // 3b. PERCENT TASK
-            // Positive keeps the full score; negative is reduced in proportion.
+            // Increase: normalScore * achieved / target
+            // Decrease: normalScore * target / achieved
             if (targetPercent.HasValue)
             {
                 return StaffWork_Track.Services.PercentPerformance.ApplyScore(

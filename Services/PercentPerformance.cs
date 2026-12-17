@@ -48,10 +48,10 @@ namespace StaffWork_Track.Services
         }
 
         /// <summary>
-        /// Positive keeps the full score. Negative is reduced in proportion
-        /// to the miss, kept within 0-100.
-        /// Increase: score * achieved / target
-        /// Decrease: score * target / achieved
+        /// Percentage points from the normal score. Always uses the ratio,
+        /// including when the target is met or beaten. Kept within 0-100.
+        /// Increase: normalScore * achieved / target
+        /// Decrease: normalScore * target / achieved
         /// </summary>
         public static int ApplyScore(
             int normalScore,
@@ -59,23 +59,30 @@ namespace StaffWork_Track.Services
             decimal? target,
             decimal? achieved)
         {
-            var result = Result(direction, target, achieved);
-            if (result == null) return 0;
-            if (result == "positive") return normalScore;
-            bool decrease = NormalizeDirection(direction) == Decrease;
+            if (!target.HasValue || !achieved.HasValue) return 0;
+            var dir = NormalizeDirection(direction);
+            if (dir == null) return 0;
+
+            bool decrease = dir == Decrease;
 
             // Decrease with a 0% target: every 1% over the target takes
             // 1 point off 100 (floor 0). Example: achieved 2 => 98%.
-            if (decrease && target!.Value <= 0)
+            if (decrease && target.Value <= 0)
             {
-                decimal gradual = Math.Max(0m, 100m - achieved!.Value) / 100m;
+                decimal gradual = Math.Max(0m, 100m - achieved.Value) / 100m;
                 var gradualScore = (int)Math.Round(
                     normalScore * gradual,
                     MidpointRounding.AwayFromZero);
                 return Math.Clamp(gradualScore, 0, 100);
             }
 
-            if (target!.Value <= 0 || achieved!.Value <= 0) return 0;
+            if (target.Value <= 0)
+                return achieved.Value <= 0 ? normalScore : 100;
+
+            // Achieved 0 on a decrease target cannot be divided. It is the
+            // best result, so the score is the maximum.
+            if (decrease && achieved.Value <= 0)
+                return 100;
 
             decimal ratio = decrease
                 ? target.Value / achieved.Value
