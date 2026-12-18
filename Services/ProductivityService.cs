@@ -87,6 +87,7 @@ namespace StaffWork_Track.Services
                 from g in _context.Goal
                 join a in _context.GoalAssignment on g.Id equals a.GoalId
                 where a.UserId == staffId
+                      && g.CreatedBy != 0
                       && g.Completed_Date.HasValue
                       && g.Completed_Date.Value.Month == month
                       && g.Completed_Date.Value.Year == year

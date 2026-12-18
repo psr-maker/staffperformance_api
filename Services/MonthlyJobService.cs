@@ -59,6 +59,18 @@ namespace StaffWork_Track.Services
 
                 try
                 {
+                    using var goalScope = _scopeFactory.CreateScope();
+                    var goalContext = goalScope.ServiceProvider
+                        .GetRequiredService<AppDbContext>();
+                    await DepartmentTeamGoalService.SyncAll(goalContext);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Department team goals: {ex.Message}");
+                }
+
+                try
+                {
                     await Task.Delay(TimeSpan.FromHours(6), stoppingToken);
                 }
                 catch (TaskCanceledException)

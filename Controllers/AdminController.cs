@@ -784,6 +784,16 @@ namespace staff.Controllers
                     });
                 }
 
+                try
+                {
+                    await DepartmentTeamGoalService.SyncForUser(_context, admin);
+                }
+                catch (Exception syncError)
+                {
+                    Console.WriteLine(
+                        $"Department team goals were not refreshed: {syncError.Message}");
+                }
+
 
                 // =========================================================
                 // 2. Get Goal IDs assigned to this user
@@ -6155,8 +6165,8 @@ public async Task<IActionResult> UpdateTaskStatus(
             normalScore = Math.Clamp(normalScore, 50, 100);
 
             // 3b. PERCENT TASK
-            // Increase: normalScore * achieved / target
-            // Decrease: normalScore * target / achieved
+            // Incline: normalScore * achieved / target
+            // Decline: normalScore * target / achieved
             if (targetPercent.HasValue)
             {
                 return StaffWork_Track.Services.PercentPerformance.ApplyScore(

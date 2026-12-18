@@ -217,7 +217,7 @@ namespace staff_work_tracking.Controllers
 
                 if (percentDirection == null)
                     return BadRequest(
-                        "Percent direction must be Increase or Decrease.");
+                        "Percent direction must be Incline or Decline.");
 
                 if (!dto.TargetPercent.HasValue ||
                     dto.TargetPercent.Value < 0)
@@ -742,7 +742,7 @@ namespace staff_work_tracking.Controllers
 
                 if (goalPercentDirection == null)
                     return BadRequest(
-                        "Percent direction must be Increase or Decrease.");
+                        "Percent direction must be Incline or Decline.");
 
                 if (!model.TargetPercent.HasValue ||
                     model.TargetPercent.Value < 0)
@@ -1679,7 +1679,7 @@ namespace staff_work_tracking.Controllers
 
                     if (dir == null)
                         return BadRequest(
-                            "Percent direction must be Increase or Decrease.");
+                            "Percent direction must be Incline or Decline.");
 
                     goal.PercentDirection = dir;
                 }
@@ -2666,7 +2666,13 @@ namespace staff_work_tracking.Controllers
                         createdAt = task.Created_At,
                         dueDate = task.Due_Date,
                         completedDate = task.Completed_Date,
-                        members = members
+                        members = members,
+                        performanceType = task.PerformanceType,
+                        quantity = task.Quantity,
+                        completedQuantity = task.CompletedQuantity,
+                        targetPercent = task.TargetPercent,
+                        percentDirection = task.PercentDirection,
+                        achievedPercent = task.AchievedPercent
                     };
                 }
 
@@ -3970,7 +3976,7 @@ namespace staff_work_tracking.Controllers
 
                     if (editPercentDirection == null)
                         return BadRequest(
-                            "Percent direction must be Increase or Decrease.");
+                            "Percent direction must be Incline or Decline.");
 
                     if (!dto.TargetPercent.HasValue ||
                         dto.TargetPercent.Value < 0)

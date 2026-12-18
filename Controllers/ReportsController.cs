@@ -1664,6 +1664,11 @@ namespace staff.Controllers
 
                             completedQuantity = t.CompletedQuantity ?? 0,
 
+                            performanceType = t.PerformanceType,
+                            targetPercent = t.TargetPercent,
+                            percentDirection = t.PercentDirection,
+                            achievedPercent = t.AchievedPercent,
+
                             isOverdue =
         !string.Equals(
             t.Status,
@@ -1794,7 +1799,12 @@ namespace staff.Controllers
 
                 targetQuantity = t.Quantity,
 
-                completedQuantity = t.CompletedQuantity ?? 0
+                completedQuantity = t.CompletedQuantity ?? 0,
+
+                performanceType = t.PerformanceType,
+                targetPercent = t.TargetPercent,
+                percentDirection = t.PercentDirection,
+                achievedPercent = t.AchievedPercent
             })
             .ToList()
     })

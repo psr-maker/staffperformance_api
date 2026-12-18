@@ -1,14 +1,14 @@
 namespace StaffWork_Track.Services
 {
     /// <summary>
-    /// Percent performance type: Increase (reach target or above) or
-    /// Decrease (stay at target or below).
+    /// Percent performance type: Incline (reach target or above) or
+    /// Decline (stay at target or below).
     /// </summary>
     public static class PercentPerformance
     {
         public const string Type = "Percent";
-        public const string Increase = "Increase";
-        public const string Decrease = "Decrease";
+        public const string Incline = "Incline";
+        public const string Decline = "Decline";
 
         public static bool IsPercent(string? performanceType) =>
             string.Equals(
@@ -16,14 +16,16 @@ namespace StaffWork_Track.Services
                 Type,
                 StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>Returns Increase / Decrease or null when invalid.</summary>
+        /// <summary>Returns Incline / Decline or null when invalid.</summary>
         public static string? NormalizeDirection(string? direction)
         {
             var value = direction?.Trim();
-            if (string.Equals(value, Increase, StringComparison.OrdinalIgnoreCase))
-                return Increase;
-            if (string.Equals(value, Decrease, StringComparison.OrdinalIgnoreCase))
-                return Decrease;
+            if (string.Equals(value, Incline, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(value, "Increase", StringComparison.OrdinalIgnoreCase))
+                return Incline;
+            if (string.Equals(value, Decline, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(value, "Decrease", StringComparison.OrdinalIgnoreCase))
+                return Decline;
             return null;
         }
 
@@ -40,7 +42,7 @@ namespace StaffWork_Track.Services
             var dir = NormalizeDirection(direction);
             if (dir == null) return null;
 
-            bool positive = dir == Decrease
+            bool positive = dir == Decline
                 ? achieved.Value <= target.Value
                 : achieved.Value >= target.Value;
 
@@ -50,8 +52,8 @@ namespace StaffWork_Track.Services
         /// <summary>
         /// Percentage points from the normal score. Always uses the ratio,
         /// including when the target is met or beaten. Kept within 0-100.
-        /// Increase: normalScore * achieved / target
-        /// Decrease: normalScore * target / achieved
+        /// Incline: normalScore * achieved / target
+        /// Decline: normalScore * target / achieved
         /// </summary>
         public static int ApplyScore(
             int normalScore,
@@ -63,7 +65,7 @@ namespace StaffWork_Track.Services
             var dir = NormalizeDirection(direction);
             if (dir == null) return 0;
 
-            bool decrease = dir == Decrease;
+            bool decrease = dir == Decline;
 
             // Decrease with a 0% target: every 1% over the target takes
             // 1 point off 100 (floor 0). Example: achieved 2 => 98%.
