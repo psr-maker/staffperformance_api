@@ -168,6 +168,7 @@ namespace StaffWork_Track.Services
                 .ToListAsync();
 
             var scored = new List<int>();
+            var scoredMonths = new List<int>();
 
             foreach (var month in months)
             {
@@ -194,6 +195,7 @@ namespace StaffWork_Track.Services
                 month.Status = "Completed";
                 month.Completed_Date = end;
                 scored.Add(value);
+                scoredMonths.Add(month.StartDate.Month);
             }
 
             if (scored.Count == 0)
@@ -226,6 +228,21 @@ namespace StaffWork_Track.Services
             }
 
             await context.SaveChangesAsync();
+
+            if (scoredMonths.Count == 0)
+                return;
+
+            var productivity = new ProductivityService(context);
+            foreach (var managerId in managerIds.Distinct())
+            {
+                foreach (var monthNumber in scoredMonths.Distinct())
+                {
+                    await productivity.CalculateMonthly(
+                        managerId,
+                        monthNumber,
+                        year);
+                }
+            }
         }
 
         static async Task<Goal?> FindYearly(
@@ -420,9 +437,20 @@ namespace StaffWork_Track.Services
                     0m,
                     35m);
 
-                decimal averageGoal = staffData.Count == 0
+                var productivityScores = new ProductivityService(context);
+                var goalValues = new List<decimal>();
+                foreach (var row in staffData)
+                {
+                    goalValues.Add(await productivityScores.GoalPointsUsedForDepartment(
+                        row.StaffId,
+                        month,
+                        year,
+                        row.GoalPoints));
+                }
+
+                decimal averageGoal = goalValues.Count == 0
                     ? 0m
-                    : staffData.Average(x => x.GoalPoints);
+                    : goalValues.Average();
 
                 decimal goalPoints = Math.Clamp(averageGoal, 0m, 40m);
                 decimal productivity = Math.Clamp(

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using staff_work_tracking.Data;
+using StaffWork_Track.Services;
 
 
 
@@ -455,9 +456,20 @@ namespace staff.Controllers
                         averageTask / 45m * 35m,
                         0m, 35m);
 
-                    decimal averageGoal = staffData.Any()
-                        ? staffData.Average(x => x.GoalPoints)
-                        : 0m;
+                    var departmentGoals = new ProductivityService(_context);
+                    var goalValues = new List<decimal>();
+                    foreach (var row in staffData)
+                    {
+                        goalValues.Add(await departmentGoals.GoalPointsUsedForDepartment(
+                            row.StaffId,
+                            month,
+                            selectedYear,
+                            row.GoalPoints));
+                    }
+
+                    decimal averageGoal = goalValues.Count == 0
+                        ? 0m
+                        : goalValues.Average();
 
                     // Goal score is out of 40.
                     decimal goalPoints = Math.Clamp(
@@ -754,9 +766,20 @@ namespace staff.Controllers
 
                     // Average staff goal points.
                     // Goal maximum = 40.
-                    decimal averageGoal = staffData.Any()
-                        ? staffData.Average(x => x.GoalPoints)
-                        : 0m;
+                    var departmentGoals = new ProductivityService(_context);
+                    var goalValues = new List<decimal>();
+                    foreach (var row in staffData)
+                    {
+                        goalValues.Add(await departmentGoals.GoalPointsUsedForDepartment(
+                            row.StaffId,
+                            month,
+                            year,
+                            row.GoalPoints));
+                    }
+
+                    decimal averageGoal = goalValues.Count == 0
+                        ? 0m
+                        : goalValues.Average();
 
                     decimal goalPoints = Math.Clamp(
                         averageGoal,

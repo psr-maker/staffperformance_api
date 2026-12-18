@@ -87,7 +87,7 @@ namespace StaffWork_Track.Services
                 from g in _context.Goal
                 join a in _context.GoalAssignment on g.Id equals a.GoalId
                 where a.UserId == staffId
-                      && g.CreatedBy != 0
+                      && (g.CreatedBy != 0 || g.GoalType == "Monthly")
                       && g.Completed_Date.HasValue
                       && g.Completed_Date.Value.Month == month
                       && g.Completed_Date.Value.Year == year
@@ -245,6 +245,68 @@ namespace StaffWork_Track.Services
 
             _context.MonthlyProductivity.Add(data);
             await _context.SaveChangesAsync();
+        }
+
+        /// <summary>
+        /// Goal points for a department average. A manager's own score includes
+        /// the team months. The department average uses only ordinary goals,
+        /// so the team score is not counted again.
+        /// </summary>
+        public async Task<decimal> GoalPointsUsedForDepartment(
+            int staffId,
+            int month,
+            int year,
+            decimal storedGoalPoints)
+        {
+            var hasTeamMonth = await (
+                from g in _context.Goal
+                join a in _context.GoalAssignment on g.Id equals a.GoalId
+                where a.UserId == staffId
+                      && g.CreatedBy == 0
+                      && g.GoalType == "Monthly"
+                      && g.Completed_Date.HasValue
+                      && g.Completed_Date.Value.Month == month
+                      && g.Completed_Date.Value.Year == year
+                      && g.Status != null
+                      && g.Status.Trim().ToLower() == "completed"
+                select g.Id
+            ).AnyAsync();
+
+            if (!hasTeamMonth)
+                return storedGoalPoints;
+
+            var ordinary = await (
+                from g in _context.Goal
+                join a in _context.GoalAssignment on g.Id equals a.GoalId
+                where a.UserId == staffId
+                      && g.CreatedBy != 0
+                      && g.Completed_Date.HasValue
+                      && g.Completed_Date.Value.Month == month
+                      && g.Completed_Date.Value.Year == year
+                      && g.Status != null
+                      && g.Status.Trim().ToLower() == "completed"
+                select g.Goalpoints
+            ).ToListAsync();
+
+            if (ordinary.Count == 0)
+                return 0m;
+
+            var taskCodes = await _context.TaskMembers
+                .Where(t =>
+                    t.Assign_To != null &&
+                    t.Assign_To.StartsWith(staffId + "-"))
+                .Select(t => t.TaskCode)
+                .Distinct()
+                .ToListAsync();
+
+            bool hasTask = await _context.TaskReview.AnyAsync(r =>
+                r.StaffId == staffId &&
+                r.ReviewedAt.Month == month &&
+                r.ReviewedAt.Year == year &&
+                taskCodes.Contains(r.TaskCode));
+
+            decimal weight = hasTask ? 40m : 85m;
+            return (decimal)ordinary.Average() / 100m * weight;
         }
 
     }
