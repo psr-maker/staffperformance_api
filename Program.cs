@@ -80,6 +80,7 @@ builder.Services.Configure<HostOptions>(options =>
         BackgroundServiceExceptionBehavior.Ignore;
 });
 builder.Services.AddScoped<ProductivityService>();
+builder.Services.AddScoped<ConsultantReadOnlyFilter>();
 builder.Services.AddHostedService<MonthlyJobService>();
 builder.Services.Configure<FormOptions>(options =>
 {
@@ -92,6 +93,16 @@ builder.WebHost.ConfigureKestrel(serverOptions =>
 builder.Services.AddHostedService<MonthlyProductivityReminderService>();
 var app = builder.Build();
 
+try
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await ConsultantAccess.EnsureRole(db);
+}
+catch (Exception ex)
+{
+    Console.WriteLine($"Consultant role was not created: {ex.Message}");
+}
 
 if (app.Environment.IsDevelopment())
 {

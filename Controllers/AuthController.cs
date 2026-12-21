@@ -439,6 +439,9 @@ namespace staff_work_tracking.Controllers
             if (creatorRole == null)
                 return Unauthorized("Invalid token");
 
+            if (await ConsultantAccess.IsConsultant(User, _context))
+                return StatusCode(403, new { message = "Consultants can view assigned departments only." });
+
 
 
             var existingUser = await _context.Users

@@ -11,6 +11,7 @@ namespace staff.Controllers
 {
     [Route("api/Reports")]
     [ApiController]
+    [TypeFilter(typeof(ConsultantReadOnlyFilter))]
     public class ReportsController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -34,6 +35,14 @@ namespace staff.Controllers
                     .Distinct()
                     .OrderBy(d => d)
                     .ToListAsync();
+
+                var assigned = await ConsultantAccess.AssignedIfConsultant(User, _context);
+                if (assigned != null)
+                {
+                    departments = departments
+                        .Where(name => ConsultantAccess.Allows(assigned, name))
+                        .ToList();
+                }
 
                 return Ok(new
                 {
@@ -62,6 +71,9 @@ namespace staff.Controllers
             {
                 if (string.IsNullOrWhiteSpace(departmentName))
                     return BadRequest(new { message = "Department name is required." });
+
+                var denied = await ConsultantAccess.DenyDepartment(this, _context, departmentName);
+                if (denied != null) return denied;
 
                 var today = DateTime.Today;
 
@@ -698,6 +710,9 @@ namespace staff.Controllers
                     });
                 }
 
+                var denied = await ConsultantAccess.DenyDepartment(this, _context, departmentName);
+                if (denied != null) return denied;
+
                 if (year < 2000 || year > DateTime.Now.Year)
                 {
                     return BadRequest(new
@@ -875,6 +890,9 @@ namespace staff.Controllers
         {
             try
             {
+                var denied = await ConsultantAccess.DenyUser(this, _context, employeeId);
+                if (denied != null) return denied;
+
                 // =========================================================
                 // 1. VALIDATE YEAR AND DATE RANGE
                 // =========================================================
@@ -1515,6 +1533,9 @@ namespace staff.Controllers
         {
             try
             {
+                var denied = await ConsultantAccess.DenyUser(this, _context, employeeId);
+                if (denied != null) return denied;
+
                 var result = new List<object>();
 
                 int currentMonth = DateTime.Now.Month;
@@ -1574,6 +1595,27 @@ namespace staff.Controllers
             try
             {
                 var today = DateTime.Today;
+
+                if (userId.HasValue)
+                {
+                    var deniedUser = await ConsultantAccess.DenyUser(this, _context, userId.Value);
+                    if (deniedUser != null) return deniedUser;
+                }
+
+                if (!string.IsNullOrWhiteSpace(department))
+                {
+                    var deniedDepartment = await ConsultantAccess.DenyDepartment(this, _context, department);
+                    if (deniedDepartment != null) return deniedDepartment;
+                }
+
+                var assigned = await ConsultantAccess.AssignedIfConsultant(User, _context);
+                if (assigned != null && !userId.HasValue && string.IsNullOrWhiteSpace(department))
+                {
+                    if (assigned.Count == 1)
+                        department = assigned[0];
+                    else
+                        return StatusCode(403, new { message = "This consultant cannot view that department." });
+                }
 
                 var usersQuery = _context.Users.AsQueryable();
 

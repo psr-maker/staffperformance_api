@@ -17,6 +17,7 @@ namespace staff.Controllers
 {
     [Route("api/Manager")]
     [ApiController]
+    [TypeFilter(typeof(ConsultantReadOnlyFilter))]
     public class AdminController : ControllerBase
     {
 
@@ -40,6 +41,9 @@ namespace staff.Controllers
         [HttpGet("staffbydept/{department}")]
         public async Task<IActionResult> GetEmployeesByDepartment(string department)
         {
+            var denied = await ConsultantAccess.DenyDepartment(this, _context, department);
+            if (denied != null) return denied;
+
             var employees = await (
                 from u in _context.Users
                 join role in _context.Roles
@@ -106,6 +110,9 @@ namespace staff.Controllers
         [HttpGet("allStaffGoals/{department}")]
         public async Task<IActionResult> GetGoalsByDepartment(string department)
         {
+            var denied = await ConsultantAccess.DenyDepartment(this, _context, department);
+            if (denied != null) return denied;
+
             // =========================================================
             // 1. GET USERS IN DEPARTMENT
             // =========================================================
@@ -462,6 +469,9 @@ namespace staff.Controllers
         [HttpGet("userstaskslist/{adminId}")]
         public async Task<IActionResult> GetAdminTasks(int adminId)
         {
+            var denied = await ConsultantAccess.DenyUser(this, _context, adminId);
+            if (denied != null) return denied;
+
             // Top-level tasks only; subtasks live under the main task detail.
             var tasks = await _context.Tasks
                 .Where(t => t.ParentTaskCode == null)
@@ -769,6 +779,9 @@ namespace staff.Controllers
         {
             try
             {
+                var denied = await ConsultantAccess.DenyUser(this, _context, adminId);
+                if (denied != null) return denied;
+
                 // =========================================================
                 // 1. Check user exists
                 // =========================================================
@@ -2360,6 +2373,9 @@ public async Task<IActionResult> UpdateTaskStatus(
         {
             try
             {
+                var denied = await ConsultantAccess.DenyTask(this, _context, taskCode);
+                if (denied != null) return denied;
+
                 var reviews = await _context.TaskReview
                     .Where(r => r.TaskCode == taskCode)
                     .ToListAsync();

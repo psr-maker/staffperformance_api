@@ -15,6 +15,7 @@ namespace staff.Controllers
 {
     [Route("api/Announcement")]
     [ApiController]
+    [TypeFilter(typeof(ConsultantReadOnlyFilter))]
     public class AnnouncementsController : ControllerBase
     {
 

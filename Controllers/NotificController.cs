@@ -6,6 +6,7 @@ namespace staff.Controllers
 {
     [Route("api/Notification")]
     [ApiController]
+    [TypeFilter(typeof(ConsultantReadOnlyFilter))]
     public class NotificController : ControllerBase
     {
         private readonly FirebaseNotificationService _notificationService;

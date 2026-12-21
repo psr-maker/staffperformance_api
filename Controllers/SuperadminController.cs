@@ -12,6 +12,7 @@ namespace staff_work_tracking.Controllers
 {
     [Route("api/Director")]
     [ApiController]
+    [TypeFilter(typeof(ConsultantReadOnlyFilter))]
     public class SuperadminController : ControllerBase
     {
 
@@ -45,6 +46,14 @@ namespace staff_work_tracking.Controllers
                     u.wasEdited
                 })
                 .ToListAsync();
+
+            var assigned = await ConsultantAccess.AssignedIfConsultant(User, _context);
+            if (assigned != null)
+            {
+                users = users
+                    .Where(u => ConsultantAccess.Allows(assigned, u.Department))
+                    .ToList();
+            }
 
             return Ok(new
             {
@@ -98,6 +107,14 @@ namespace staff_work_tracking.Controllers
                 })
                 .ToListAsync();
 
+            var assigned = await ConsultantAccess.AssignedIfConsultant(User, _context);
+            if (assigned != null)
+            {
+                employees = employees
+                    .Where(u => ConsultantAccess.Allows(assigned, u.Department))
+                    .ToList();
+            }
+
             return Ok(new
             {
                 totalCount = employees.Count,
@@ -111,6 +128,9 @@ namespace staff_work_tracking.Controllers
         [HttpGet("usersdetails/{adminId}")]
         public async Task<IActionResult> GetAdminDetails(int adminId)
         {
+            var denied = await ConsultantAccess.DenyUser(this, _context, adminId);
+            if (denied != null) return denied;
+
             var admin = await _context.Users
                 .AsNoTracking()
                 .Where(u => u.UserId == adminId)
@@ -3335,6 +3355,9 @@ namespace staff_work_tracking.Controllers
         [HttpGet("taskbyid/{taskCode}")]
         public async Task<IActionResult> GetTaskByCode(string taskCode)
         {
+            var denied = await ConsultantAccess.DenyTask(this, _context, taskCode);
+            if (denied != null) return denied;
+
             // =====================================================
             // 1. GET TASK
             // =====================================================
@@ -5578,6 +5601,141 @@ namespace staff_work_tracking.Controllers
             }
         }
 
+        [Authorize]
+        [HttpGet("my-consultant-departments")]
+        public async Task<IActionResult> GetMyConsultantDepartments()
+        {
+            var userId = ConsultantAccess.CallerId(User);
+            if (userId == null)
+                return Unauthorized("UserId not found in token.");
+
+            if (!await ConsultantAccess.IsConsultant(User, _context))
+            {
+                return Ok(new
+                {
+                    userId,
+                    departments = new List<object>()
+                });
+            }
+
+            var names = await ConsultantAccess.DepartmentNames(_context, userId.Value);
+            var departments = await _context.Departments
+                .Where(department => names.Contains(department.DepartmentName))
+                .Select(department => new
+                {
+                    id = department.Id,
+                    name = department.DepartmentName
+                })
+                .ToListAsync();
+
+            return Ok(new
+            {
+                userId,
+                departments
+            });
+        }
+
+        [Authorize]
+        [HttpGet("consultant-departments/{userId}")]
+        public async Task<IActionResult> GetConsultantDepartments(int userId)
+        {
+            if (!await ConsultantAccess.IsDirector(User, _context))
+                return StatusCode(403, new { message = "Only the director can view consultant departments." });
+
+            var names = await ConsultantAccess.DepartmentNames(_context, userId);
+            var departments = await _context.Departments
+                .Where(department => names.Contains(department.DepartmentName))
+                .Select(department => new
+                {
+                    id = department.Id,
+                    name = department.DepartmentName
+                })
+                .ToListAsync();
+
+            return Ok(new
+            {
+                userId,
+                departments
+            });
+        }
+
+        [Authorize]
+        [HttpPost("consultant-departments")]
+        public async Task<IActionResult> SaveConsultantDepartments([FromBody] ConsultantDepartmentRequest model)
+        {
+            if (!await ConsultantAccess.IsDirector(User, _context))
+                return StatusCode(403, new { message = "Only the director can assign consultant departments." });
+
+            if (model.UserId <= 0)
+                return BadRequest("Invalid UserId.");
+
+            var user = await _context.Users.FirstOrDefaultAsync(item => item.UserId == model.UserId);
+            if (user == null)
+                return NotFound("User not found.");
+
+            var consultantRoleId = await ConsultantAccess.ConsultantRoleId(_context);
+            if (consultantRoleId == null)
+                return BadRequest("Consultant role was not found.");
+
+            var userIsConsultant =
+                user.Role == consultantRoleId.Value.ToString() ||
+                string.Equals(user.Role, ConsultantAccess.RoleName, StringComparison.OrdinalIgnoreCase);
+            if (!userIsConsultant)
+                return BadRequest("Department access can be saved only for a consultant.");
+
+            var departments = await _context.Departments.ToListAsync();
+            var selected = new List<Department>();
+
+            foreach (var id in model.DepartmentIds.Distinct())
+            {
+                var match = departments.FirstOrDefault(department => department.Id == id);
+                if (match == null)
+                    return BadRequest($"Department {id} was not found.");
+                selected.Add(match);
+            }
+
+            foreach (var name in model.DepartmentNames)
+            {
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                var match = departments.FirstOrDefault(department =>
+                    department.DepartmentName.Trim().Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (match == null)
+                    return BadRequest($"Department {name} was not found.");
+                if (selected.All(department => department.Id != match.Id))
+                    selected.Add(match);
+            }
+
+            if (selected.Count == 0)
+                return BadRequest("Select at least one department for this consultant.");
+
+            var existing = await _context.DepartmentAccess
+                .Where(row => row.UserId == model.UserId)
+                .ToListAsync();
+            if (existing.Count > 0)
+                _context.DepartmentAccess.RemoveRange(existing);
+
+            var rows = selected.Select(department => new DepartmentAccess
+            {
+                UserId = model.UserId,
+                RoleId = consultantRoleId.Value,
+                HeadDepartmentId = department.Id,
+                SubDepartmentId = department.Id
+            }).ToList();
+
+            await _context.DepartmentAccess.AddRangeAsync(rows);
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                message = "Consultant departments saved.",
+                userId = model.UserId,
+                departments = selected.Select(department => new
+                {
+                    id = department.Id,
+                    name = department.DepartmentName
+                })
+            });
+        }
 
     }
 

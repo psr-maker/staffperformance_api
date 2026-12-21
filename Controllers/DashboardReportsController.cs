@@ -3,12 +3,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using staff_work_tracking.Data;
+using StaffWork_Track.Services;
 using static Microsoft.EntityFrameworkCore.DbLoggerCategory;
 
 namespace staff.Controllers
 {
     [Route("api/Dashboard")]
     [ApiController]
+    [TypeFilter(typeof(ConsultantReadOnlyFilter))]
     public class DashboardReportsController : ControllerBase
 
 
@@ -370,6 +372,9 @@ namespace staff.Controllers
         [HttpGet("dashboard-summary")]
         public async Task<IActionResult> GetCompanyPerformance([FromQuery] int year)
         {
+            if (await ConsultantAccess.IsConsultant(User, _context))
+                return StatusCode(403, new { message = "This consultant cannot view that department." });
+
             if (year < 2000 || year > DateTime.Today.Year)
                 return BadRequest("Invalid year.");
 

@@ -925,6 +925,12 @@ namespace staff
 
         public List<int> SubDepartmentIds { get; set; } = new();
     }
+    public class ConsultantDepartmentRequest
+    {
+        public int UserId { get; set; }
+        public List<int> DepartmentIds { get; set; } = new();
+        public List<string> DepartmentNames { get; set; } = new();
+    }
     public class CreateGoalRequest
     {
         public string GoalType { get; set; }
