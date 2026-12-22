@@ -6401,20 +6401,23 @@ public async Task<IActionResult> UpdateTaskStatus(
             }
 
             var start = WarrantyStart(year);
-            if (start == null && year == DateTime.Now.Year)
+            if (start == null)
             {
-                var previous = WarrantyStart(year - 1);
-                if (previous != null)
+                foreach (var candidate in new[] { year - 1, year + 1 })
                 {
-                    var previousEndMonth = previous.Value.Month == 1 ? 12 : previous.Value.Month - 1;
-                    var previousEndYear = previous.Value.Month == 1 ? previous.Value.Year : previous.Value.Year + 1;
-                    var now = DateTime.Now;
-                    if (now.Year < previousEndYear || (now.Year == previousEndYear && now.Month <= previousEndMonth))
+                    start = WarrantyStart(candidate);
+                    if (start != null)
                     {
-                        year = year - 1;
-                        start = previous;
+                        year = candidate;
+                        break;
                     }
                 }
+            }
+            if (start == null && allRows.Count > 0)
+            {
+                var latestYear = allRows.Max(row => row.Year);
+                start = WarrantyStart(latestYear);
+                if (start != null) year = latestYear;
             }
 
             var period = start == null
@@ -6502,8 +6505,17 @@ public async Task<IActionResult> UpdateTaskStatus(
                 .Where(user => user.UserId == userId)
                 .Select(user => user.Department)
                 .FirstOrDefaultAsync();
+            if (string.IsNullOrWhiteSpace(department))
+                department = User.FindFirst("Department")?.Value;
 
             if (ServiceComplaintStore.IsServiceDepartment(department))
+                return null;
+
+            if (!write && DepartmentTeamGoalService.IsResearchDepartment(department))
+                return null;
+
+            var tokenDepartment = User.FindFirst("Department")?.Value;
+            if (!write && DepartmentTeamGoalService.IsResearchDepartment(tokenDepartment))
                 return null;
 
             var assigned = await ConsultantAccess.AssignedIfConsultant(User, _context);

@@ -540,13 +540,13 @@ namespace StaffWork_Track.Services
                 return false;
 
             var value = department.Trim().ToLowerInvariant();
-            if (value.Contains("r&d") || value.Contains("r & d"))
+            if (value.Contains("r&d") || value.Contains("r & d") || value.Contains("r and d"))
                 return true;
             if (value.Contains("research"))
                 return true;
 
             var compact = new string(value.Where(char.IsLetterOrDigit).ToArray());
-            return compact is "rd" or "rnd" or "rddepartment" or "rnddepartment";
+            return compact is "rd" or "rnd" or "randd" or "rddepartment" or "rnddepartment" or "randddepartment";
         }
     }
 }
