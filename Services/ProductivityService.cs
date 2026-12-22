@@ -96,7 +96,8 @@ namespace StaffWork_Track.Services
                       && (g.ParentGoalId == null ||
                           !_context.Goal.Any(parent =>
                               parent.Id == g.ParentGoalId &&
-                              parent.Title == DepartmentTeamGoalService.WarrantyTitle))
+                              parent.Title != null &&
+                              parent.Title.StartsWith(DepartmentTeamGoalService.WarrantyTitle)))
                 select g.Goalpoints
             ).ToListAsync();
 
@@ -276,7 +277,8 @@ namespace StaffWork_Track.Services
                       && (g.ParentGoalId == null ||
                           !_context.Goal.Any(parent =>
                               parent.Id == g.ParentGoalId &&
-                              parent.Title == DepartmentTeamGoalService.WarrantyTitle))
+                              parent.Title != null &&
+                              parent.Title.StartsWith(DepartmentTeamGoalService.WarrantyTitle)))
                 select g.Id
             ).AnyAsync();
 

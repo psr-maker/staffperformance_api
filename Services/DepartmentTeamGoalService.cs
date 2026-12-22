@@ -160,9 +160,10 @@ namespace StaffWork_Track.Services
             List<int> managerIds,
             int year)
         {
+            var yearlyTitle = WarrantyYearTitle(year);
             var yearly = await FindSingleWarrantyYear(context, year, managerIds);
             if (yearly == null)
-                yearly = await CreateYear(context, WarrantyTitle, year, managerIds);
+                yearly = await CreateYear(context, yearlyTitle, year, managerIds);
             else
                 await EnsureAssignments(context, yearly.Id, managerIds);
 
@@ -192,9 +193,19 @@ namespace StaffWork_Track.Services
                 ApplyWarrantyProgress(month, MonthNames[monthNumber - 1], complaints);
             }
 
-            ApplyWarrantyProgress(yearly, WarrantyTitle, totalComplaints);
+            ApplyWarrantyProgress(yearly, yearlyTitle, totalComplaints);
             await context.SaveChangesAsync();
         }
+
+        static string WarrantyYearTitle(int year) => $"{WarrantyTitle} {year}";
+
+        static bool IsWarrantyYearly(Goal goal) =>
+            goal.GoalType == "Yearly" &&
+            goal.CreatedBy == 0 &&
+            (goal.PerformanceType == "Warranty" ||
+             (goal.Title != null &&
+              (goal.Title == WarrantyTitle ||
+               goal.Title.StartsWith(WarrantyTitle + " "))));
 
         static void ApplyWarrantyProgress(Goal goal, string title, int complaints)
         {
@@ -208,7 +219,7 @@ namespace StaffWork_Track.Services
             goal.Progress = count > 100 ? 100 : count;
             goal.TargetQuantity = null;
             goal.CompletedQuantity = null;
-            goal.Status = count == 0 ? "Positive" : "Negative";
+            goal.Status = count > 0 ? "Negative" : "Not Started";
             goal.Completed_Date = null;
         }
 
@@ -217,12 +228,15 @@ namespace StaffWork_Track.Services
             int year,
             List<int> managerIds)
         {
+            var yearlyTitle = WarrantyYearTitle(year);
             var matches = await context.Goal
                 .Where(g =>
                     g.GoalType == "Yearly" &&
                     g.CreatedBy == 0 &&
-                    g.Title == WarrantyTitle &&
-                    g.StartDate.Year == year)
+                    g.StartDate.Year == year &&
+                    (g.PerformanceType == "Warranty" ||
+                     g.Title == WarrantyTitle ||
+                     g.Title == yearlyTitle))
                 .OrderBy(g => g.Id)
                 .ToListAsync();
 
@@ -282,8 +296,7 @@ namespace StaffWork_Track.Services
                 .Select(row => row.Year)
                 .Distinct()
                 .ToListAsync();
-            if (!years.Contains(DateTime.Today.Year))
-                years.Add(DateTime.Today.Year);
+            years = years.Where(y => y >= 2020 && y <= 2100).Distinct().ToList();
 
             foreach (var department in departments)
             {
@@ -301,8 +314,26 @@ namespace StaffWork_Track.Services
                 if (managerIds.Count == 0)
                     continue;
 
-                foreach (var year in years.Where(y => y >= 2020 && y <= 2100))
+                foreach (var year in years)
                     await SyncWarrantyYear(context, managerIds, year);
+            }
+
+            await RemoveWarrantyYearsWithoutComplaints(context, years);
+        }
+
+        static async Task RemoveWarrantyYearsWithoutComplaints(
+            AppDbContext context,
+            List<int> yearsWithComplaints)
+        {
+            var yearlyGoals = await context.Goal
+                .Where(g => g.GoalType == "Yearly" && g.CreatedBy == 0)
+                .ToListAsync();
+
+            foreach (var yearly in yearlyGoals.Where(IsWarrantyYearly))
+            {
+                if (yearsWithComplaints.Contains(yearly.StartDate.Year))
+                    continue;
+                await DeleteGoalTree(context, yearly);
             }
         }
 
