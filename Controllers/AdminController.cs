@@ -6376,22 +6376,21 @@ public async Task<IActionResult> UpdateTaskStatus(
             if (denied != null) return denied;
 
             if (year < 2020 || year > 2100)
-                year = DateTime.Now.Year;
+            {
+                var now = DateTime.Now;
+                year = now.Month >= 7 ? now.Year + 1 : now.Year;
+            }
 
             var period = WarrantyReportPeriod(year);
             var rows = await _context.ServiceComplaints
                 .AsNoTracking()
                 .Where(row =>
-                    (row.Year == year - 1 && row.Month >= 10) ||
-                    (row.Year == year && row.Month <= 9))
+                    (row.Year == year - 1 && row.Month >= 7) ||
+                    (row.Year == year && row.Month <= 6))
                 .ToListAsync();
 
-            var savedNames = await _context.ServiceItems
-                .AsNoTracking()
+            var names = rows
                 .Select(row => row.ItemName)
-                .ToListAsync();
-            var names = savedNames
-                .Concat(rows.Select(row => row.ItemName))
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .GroupBy(name => name.Trim(), StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.First().Trim())
@@ -6432,7 +6431,7 @@ public async Task<IActionResult> UpdateTaskStatus(
             {
                 year,
                 startYear = year - 1,
-                period = "October " + (year - 1) + " to September " + year,
+                period = "July " + (year - 1) + " to June " + year,
                 items,
                 totals = new
                 {
@@ -6495,10 +6494,9 @@ public async Task<IActionResult> UpdateTaskStatus(
             {
                 period.Add((year, month, months[month] + "-" + (year % 100).ToString("00")));
             }
-            add(endYear - 1, 10);
-            add(endYear - 1, 11);
-            add(endYear - 1, 12);
-            for (var month = 1; month <= 9; month++)
+            for (var month = 7; month <= 12; month++)
+                add(endYear - 1, month);
+            for (var month = 1; month <= 6; month++)
                 add(endYear, month);
             return period;
         }
