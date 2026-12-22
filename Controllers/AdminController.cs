@@ -6378,28 +6378,49 @@ public async Task<IActionResult> UpdateTaskStatus(
             if (year < 2020 || year > 2100)
                 year = DateTime.Now.Year;
 
+            var period = WarrantyReportPeriod(year);
             var rows = await _context.ServiceComplaints
                 .AsNoTracking()
-                .Where(row => row.Year == year)
+                .Where(row =>
+                    (row.Year == year - 1 && row.Month >= 10) ||
+                    (row.Year == year && row.Month <= 9))
                 .ToListAsync();
 
-            var items = rows
-                .GroupBy(row => row.ItemName)
-                .OrderBy(group => group.Key)
-                .Select(group => BuildServiceItemReport(group.Key, group.ToList()))
+            var savedNames = await _context.ServiceItems
+                .AsNoTracking()
+                .Select(row => row.ItemName)
+                .ToListAsync();
+            var names = savedNames
+                .Concat(rows.Select(row => row.ItemName))
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .GroupBy(name => name.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First().Trim())
+                .OrderBy(name => name)
                 .ToList();
 
-            var totalMonths = Enumerable.Range(1, 12)
-                .Select(month =>
+            var items = names
+                .Select(name => BuildServiceItemReport(
+                    name,
+                    rows.Where(row => row.ItemName.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList(),
+                    period))
+                .ToList();
+
+            var totalMonths = period
+                .Select(slot =>
                 {
-                    var complaints = rows.Where(row => row.Month == month).Sum(row => row.ComplaintCount);
-                    var sales = rows.Where(row => row.Month == month).Sum(row => row.SalesCount);
+                    var complaints = rows
+                        .Where(row => row.Year == slot.Year && row.Month == slot.Month)
+                        .Sum(row => row.ComplaintCount);
+                    var sales = rows
+                        .Where(row => row.Year == slot.Year && row.Month == slot.Month)
+                        .Sum(row => row.SalesCount);
                     return new
                     {
-                        month,
+                        year = slot.Year,
+                        month = slot.Month,
+                        label = slot.Label,
                         complaints,
-                        sales,
-                        percent = ServicePercent(complaints, sales)
+                        sales
                     };
                 })
                 .ToList();
@@ -6410,12 +6431,16 @@ public async Task<IActionResult> UpdateTaskStatus(
             return Ok(new
             {
                 year,
+                startYear = year - 1,
+                period = "October " + (year - 1) + " to September " + year,
                 items,
                 totals = new
                 {
                     months = totalMonths,
                     totalComplaints,
+                    complaintsPerMonth = ServiceAverage(totalComplaints),
                     totalSales,
+                    salesPerMonth = ServiceAverage(totalSales),
                     totalPercent = ServicePercent(totalComplaints, totalSales)
                 }
             });
@@ -6462,20 +6487,38 @@ public async Task<IActionResult> UpdateTaskStatus(
                 .FirstOrDefaultAsync();
         }
 
-        private static object BuildServiceItemReport(string itemName, List<ServiceComplaint> rows)
+        private static List<(int Year, int Month, string Label)> WarrantyReportPeriod(int endYear)
         {
-            var months = Enumerable.Range(1, 12)
-                .Select(month =>
+            var months = new[] { "", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+            var period = new List<(int Year, int Month, string Label)>();
+            void add(int year, int month)
+            {
+                period.Add((year, month, months[month] + "-" + (year % 100).ToString("00")));
+            }
+            add(endYear - 1, 10);
+            add(endYear - 1, 11);
+            add(endYear - 1, 12);
+            for (var month = 1; month <= 9; month++)
+                add(endYear, month);
+            return period;
+        }
+
+        private static object BuildServiceItemReport(
+            string itemName,
+            List<ServiceComplaint> rows,
+            List<(int Year, int Month, string Label)> period)
+        {
+            var months = period
+                .Select(slot =>
                 {
-                    var match = rows.FirstOrDefault(row => row.Month == month);
-                    var complaints = match?.ComplaintCount ?? 0;
-                    var sales = match?.SalesCount ?? 0;
+                    var match = rows.FirstOrDefault(row => row.Year == slot.Year && row.Month == slot.Month);
                     return new
                     {
-                        month,
-                        complaints,
-                        sales,
-                        percent = ServicePercent(complaints, sales)
+                        year = slot.Year,
+                        month = slot.Month,
+                        label = slot.Label,
+                        complaints = match?.ComplaintCount ?? 0,
+                        sales = match?.SalesCount ?? 0
                     };
                 })
                 .ToList();
@@ -6487,9 +6530,16 @@ public async Task<IActionResult> UpdateTaskStatus(
                 itemName,
                 months,
                 totalComplaints,
+                complaintsPerMonth = ServiceAverage(totalComplaints),
                 totalSales,
+                salesPerMonth = ServiceAverage(totalSales),
                 totalPercent = ServicePercent(totalComplaints, totalSales)
             };
+        }
+
+        private static double ServiceAverage(int total)
+        {
+            return Math.Round(total / 12.0, 2);
         }
 
         private static double ServicePercent(int complaints, int sales)
