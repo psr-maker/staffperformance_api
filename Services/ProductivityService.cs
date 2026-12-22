@@ -93,6 +93,10 @@ namespace StaffWork_Track.Services
                       && g.Completed_Date.Value.Year == year
                       && g.Status != null
                       && g.Status.Trim().ToLower() == "completed"
+                      && (g.ParentGoalId == null ||
+                          !_context.Goal.Any(parent =>
+                              parent.Id == g.ParentGoalId &&
+                              parent.Title == DepartmentTeamGoalService.WarrantyTitle))
                 select g.Goalpoints
             ).ToListAsync();
 
@@ -269,6 +273,10 @@ namespace StaffWork_Track.Services
                       && g.Completed_Date.Value.Year == year
                       && g.Status != null
                       && g.Status.Trim().ToLower() == "completed"
+                      && (g.ParentGoalId == null ||
+                          !_context.Goal.Any(parent =>
+                              parent.Id == g.ParentGoalId &&
+                              parent.Title == DepartmentTeamGoalService.WarrantyTitle))
                 select g.Id
             ).AnyAsync();
 

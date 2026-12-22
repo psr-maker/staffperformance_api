@@ -6365,6 +6365,17 @@ public async Task<IActionResult> UpdateTaskStatus(
             row.SalesCount = dto.SalesCount;
             row.UpdatedAt = DateTime.Now;
             await _context.SaveChangesAsync();
+
+            try
+            {
+                await DepartmentTeamGoalService.SyncWarrantyGoals(_context);
+            }
+            catch (Exception syncError)
+            {
+                Console.WriteLine(
+                    $"Warranty complaint goals were not refreshed: {syncError.Message}");
+            }
+
             return Ok(row);
         }
 

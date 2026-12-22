@@ -5,14 +5,17 @@ using staff_work_tracking.Data;
 namespace StaffWork_Track.Services
 {
     /// <summary>
-    /// R&amp;D managers get three yearly goals. Each finished month copies that
+    /// R&amp;D managers get yearly goals. Each finished month copies that
     /// month's department score into the month goal: 87% becomes 87 points.
+    /// Warranty Complaints is a yearly goal with monthly complaint counts and
+    /// does not change points.
     /// </summary>
     public static class DepartmentTeamGoalService
     {
         public const string ProductivityTitle = "NPD Project Milestones";
         public const string PerformanceTitle = "Team Performance";
         public const string FiveSTitle = "5S Team Score";
+        public const string WarrantyTitle = "Warranty Complaints";
 
         static readonly Dictionary<string, string[]> EarlierTitles = new()
         {
@@ -28,7 +31,7 @@ namespace StaffWork_Track.Services
         };
 
         /// <summary>
-        /// Creates this year's three goals for every R&amp;D manager, and writes
+        /// Creates this year's goals for every R&amp;D manager, and writes
         /// each finished month's score onto that month.
         /// </summary>
         public static async Task SyncAll(AppDbContext context)
@@ -72,6 +75,8 @@ namespace StaffWork_Track.Services
                         today);
                 }
             }
+
+            await SyncWarrantyGoals(context);
         }
 
         public static async Task SyncForUser(AppDbContext context, User user)
@@ -113,6 +118,8 @@ namespace StaffWork_Track.Services
                     today.Year - 1,
                     today);
             }
+
+            await SyncWarrantyGoals(context);
         }
 
         static async Task SyncYear(
@@ -144,6 +151,112 @@ namespace StaffWork_Track.Services
                 year,
                 FiveSTitle,
                 scores.ToDictionary(x => x.Month, x => x.FiveS));
+
+            await SyncWarrantyYear(context, managerIds, year);
+        }
+
+        static async Task SyncWarrantyYear(
+            AppDbContext context,
+            List<int> managerIds,
+            int year)
+        {
+            var yearly = await FindYearly(context, WarrantyTitle, year, managerIds);
+            if (yearly == null)
+                yearly = await CreateYear(context, WarrantyTitle, year, managerIds);
+            else
+                await EnsureAssignments(context, yearly.Id, managerIds);
+
+            var monthRows = await context.ServiceComplaints
+                .AsNoTracking()
+                .Where(row => row.Year == year)
+                .ToListAsync();
+
+            var months = await context.Goal
+                .Where(g => g.ParentGoalId == yearly.Id)
+                .ToListAsync();
+
+            var monthsWithData = 0;
+            foreach (var month in months)
+            {
+                await EnsureAssignments(context, month.Id, managerIds);
+
+                var monthNumber = month.StartDate.Month;
+                var rows = monthRows.Where(row => row.Month == monthNumber).ToList();
+                var complaints = rows.Sum(row => row.ComplaintCount);
+                var sales = rows.Sum(row => row.SalesCount);
+                var label = MonthNames[monthNumber - 1];
+
+                month.Title = rows.Count == 0
+                    ? label
+                    : label + " · " + complaints + " complaints · " + sales + " sales";
+                month.PerformanceType = "Default";
+                month.TargetPercent = null;
+                month.PercentDirection = null;
+                month.AchievedPercent = null;
+                month.Goalpoints = 0;
+                month.Progress = 0;
+                month.TargetQuantity = 0;
+                month.CompletedQuantity = complaints;
+                month.Status = rows.Count == 0 ? "Not Started" : "In Progress";
+                month.Completed_Date = null;
+
+                if (rows.Count > 0)
+                    monthsWithData++;
+            }
+
+            yearly.PerformanceType = "Default";
+            yearly.TargetPercent = null;
+            yearly.PercentDirection = null;
+            yearly.AchievedPercent = null;
+            yearly.Goalpoints = 0;
+            yearly.Progress = 0;
+            yearly.TargetQuantity = 0;
+            yearly.CompletedQuantity = monthRows.Sum(row => row.ComplaintCount);
+            yearly.Status = monthsWithData == 0 ? "Not Started" : "In Progress";
+            yearly.Completed_Date = null;
+
+            await context.SaveChangesAsync();
+        }
+
+        public static async Task SyncWarrantyGoals(AppDbContext context)
+        {
+            var managerKeys = await ManagerRoleKeys(context);
+            var users = await context.Users
+                .Where(u => u.Department != null)
+                .ToListAsync();
+
+            var departments = users
+                .Select(u => u.Department.Trim())
+                .Where(IsResearchDepartment)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var years = await context.ServiceComplaints
+                .Select(row => row.Year)
+                .Distinct()
+                .ToListAsync();
+            if (!years.Contains(DateTime.Today.Year))
+                years.Add(DateTime.Today.Year);
+
+            foreach (var department in departments)
+            {
+                var managerIds = users
+                    .Where(u =>
+                        string.Equals(
+                            u.Department?.Trim(),
+                            department,
+                            StringComparison.OrdinalIgnoreCase) &&
+                        IsManager(u, managerKeys))
+                    .Select(u => u.UserId)
+                    .Distinct()
+                    .ToList();
+
+                if (managerIds.Count == 0)
+                    continue;
+
+                foreach (var year in years.Where(y => y >= 2020 && y <= 2100))
+                    await SyncWarrantyYear(context, managerIds, year);
+            }
         }
 
         static async Task SyncKind(
