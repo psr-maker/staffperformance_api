@@ -6376,18 +6376,59 @@ public async Task<IActionResult> UpdateTaskStatus(
             if (denied != null) return denied;
 
             if (year < 2020 || year > 2100)
+                year = DateTime.Now.Year;
+
+            var allRows = await _context.ServiceComplaints
+                .AsNoTracking()
+                .ToListAsync();
+
+            (int Year, int Month)? WarrantyStart(int startYear)
             {
-                var now = DateTime.Now;
-                year = now.Month >= 7 ? now.Year + 1 : now.Year;
+                var minMonth = 1;
+                if (startYear > 2020)
+                {
+                    var previous = WarrantyStart(startYear - 1);
+                    if (previous != null && previous.Value.Month > 1)
+                        minMonth = previous.Value.Month;
+                }
+
+                var months = allRows
+                    .Where(row => row.Year == startYear && row.Month >= minMonth && row.Month <= 12)
+                    .Select(row => row.Month)
+                    .ToList();
+                if (months.Count == 0) return null;
+                return (startYear, months.Min());
             }
 
-            var period = WarrantyReportPeriod(year);
-            var rows = await _context.ServiceComplaints
-                .AsNoTracking()
-                .Where(row =>
-                    (row.Year == year - 1 && row.Month >= 7) ||
-                    (row.Year == year && row.Month <= 6))
-                .ToListAsync();
+            var start = WarrantyStart(year);
+            if (start == null && year == DateTime.Now.Year)
+            {
+                var previous = WarrantyStart(year - 1);
+                if (previous != null)
+                {
+                    var previousEndMonth = previous.Value.Month == 1 ? 12 : previous.Value.Month - 1;
+                    var previousEndYear = previous.Value.Month == 1 ? previous.Value.Year : previous.Value.Year + 1;
+                    var now = DateTime.Now;
+                    if (now.Year < previousEndYear || (now.Year == previousEndYear && now.Month <= previousEndMonth))
+                    {
+                        year = year - 1;
+                        start = previous;
+                    }
+                }
+            }
+
+            var period = start == null
+                ? new List<(int Year, int Month, string Label)>()
+                : WarrantyReportPeriod(start.Value.Year, start.Value.Month);
+            var monthNames = new[] { "", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+            var periodText = period.Count == 0
+                ? ""
+                : monthNames[period[0].Month] + " " + period[0].Year + " to " + monthNames[period[period.Count - 1].Month] + " " + period[period.Count - 1].Year;
+            var rows = period.Count == 0
+                ? new List<ServiceComplaint>()
+                : allRows
+                    .Where(row => period.Any(slot => slot.Year == row.Year && slot.Month == row.Month))
+                    .ToList();
 
             var names = rows
                 .Select(row => row.ItemName)
@@ -6430,8 +6471,9 @@ public async Task<IActionResult> UpdateTaskStatus(
             return Ok(new
             {
                 year,
-                startYear = year - 1,
-                period = "July " + (year - 1) + " to June " + year,
+                startYear = start?.Year ?? year,
+                startMonth = start?.Month ?? 0,
+                period = periodText,
                 items,
                 totals = new
                 {
@@ -6486,18 +6528,22 @@ public async Task<IActionResult> UpdateTaskStatus(
                 .FirstOrDefaultAsync();
         }
 
-        private static List<(int Year, int Month, string Label)> WarrantyReportPeriod(int endYear)
+        private static List<(int Year, int Month, string Label)> WarrantyReportPeriod(int startYear, int startMonth)
         {
             var months = new[] { "", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
             var period = new List<(int Year, int Month, string Label)>();
-            void add(int year, int month)
+            var year = startYear;
+            var month = startMonth;
+            for (var index = 0; index < 12; index++)
             {
                 period.Add((year, month, months[month] + "-" + (year % 100).ToString("00")));
+                month++;
+                if (month > 12)
+                {
+                    month = 1;
+                    year++;
+                }
             }
-            for (var month = 7; month <= 12; month++)
-                add(endYear - 1, month);
-            for (var month = 1; month <= 6; month++)
-                add(endYear, month);
             return period;
         }
 
