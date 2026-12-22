@@ -472,14 +472,56 @@ namespace staff.Controllers
             var denied = await ConsultantAccess.DenyUser(this, _context, adminId);
             if (denied != null) return denied;
 
-            // Top-level tasks only; subtasks live under the main task detail.
-            var tasks = await _context.Tasks
-                .Where(t => t.ParentTaskCode == null)
-                .OrderByDescending(t => t.Created_At)
+            var prefix = adminId + "-";
+            var myTaskCodes = await _context.TaskMembers
+                .Where(tm =>
+                    tm.Assign_To != null &&
+                    tm.Assign_To.StartsWith(prefix))
+                .Select(tm => tm.TaskCode)
+                .Distinct()
                 .ToListAsync();
 
-            var taskMembers = await _context.TaskMembers.ToListAsync();
-            var users = await _context.Users.ToListAsync();
+            var tasks = myTaskCodes.Count == 0
+                ? new List<TaskTable>()
+                : await _context.Tasks
+                    .Where(t =>
+                        t.ParentTaskCode == null &&
+                        myTaskCodes.Contains(t.TaskCode))
+                    .OrderByDescending(t => t.Created_At)
+                    .ToListAsync();
+
+            var taskCodes = tasks
+                .Where(t => !string.IsNullOrEmpty(t.TaskCode))
+                .Select(t => t.TaskCode)
+                .ToList();
+
+            var taskMembers = taskCodes.Count == 0
+                ? new List<TaskMember>()
+                : await _context.TaskMembers
+                    .Where(tm => taskCodes.Contains(tm.TaskCode))
+                    .ToListAsync();
+
+            var userIds = new HashSet<int>();
+            foreach (var member in taskMembers)
+            {
+                var assignedId = MemberUserId(member.Assign_To);
+                var assignerId = MemberUserId(member.Assign_By);
+                if (assignedId != null) userIds.Add(assignedId.Value);
+                if (assignerId != null) userIds.Add(assignerId.Value);
+            }
+
+            var users = userIds.Count == 0
+                ? new List<User>()
+                : await _context.Users
+                    .Where(u => userIds.Contains(u.UserId))
+                    .ToListAsync();
+            var usersById = users.ToDictionary(u => u.UserId);
+
+            var splits = taskCodes.Count == 0
+                ? new List<TaskQuantitySplit>()
+                : await _context.TaskQuantitySplit
+                    .Where(s => taskCodes.Contains(s.TaskCode))
+                    .ToListAsync();
 
             var parentCodes = tasks
                 .Where(t => t.AllowSubtasks)
@@ -494,99 +536,95 @@ namespace staff.Controllers
                         parentCodes.Contains(t.ParentTaskCode))
                     .ToListAsync();
 
-            var result = tasks
-                .Where(t =>
-                    taskMembers.Any(tm =>
-                        tm.TaskCode == t.TaskCode &&
-                        !string.IsNullOrEmpty(tm.Assign_To) &&
-                        tm.Assign_To.StartsWith(adminId + "-")
-                    )
-                )
-                .Select(t =>
+            var result = tasks.Select(t =>
+            {
+                var members = taskMembers
+                    .Where(tm => tm.TaskCode == t.TaskCode)
+                    .ToList();
+                var assignerId = members
+                    .Select(tm => MemberUserId(tm.Assign_By))
+                    .FirstOrDefault(id => id != null);
+                usersById.TryGetValue(assignerId ?? 0, out var assigner);
+
+                int subtasksTotal = t.AllowSubtasks
+                    ? childRows.Count(c => c.ParentTaskCode == t.TaskCode)
+                    : 0;
+                int subtasksCompleted = t.AllowSubtasks
+                    ? childRows.Count(c =>
+                        c.ParentTaskCode == t.TaskCode &&
+                        !string.IsNullOrWhiteSpace(c.Status) &&
+                        c.Status.Trim().Equals(
+                            "completed",
+                            StringComparison.OrdinalIgnoreCase))
+                    : 0;
+
+                var mine = members.FirstOrDefault(tm =>
+                    MemberUserId(tm.Assign_To) == adminId);
+
+                return new
                 {
-                    var assigner = taskMembers
-                        .Where(tm =>
-                            tm.TaskCode == t.TaskCode &&
-                            !string.IsNullOrEmpty(tm.Assign_By))
+                    taskCode = t.TaskCode,
+                    task = t.Task,
+                    description = t.Description,
+                    priority = t.Priority,
+                    status = t.Status,
+                    userStatus = mine?.UserStatus,
+                    createdAt = t.Created_At,
+                    dueDate = t.Due_Date,
+                    totalMembers = t.Members,
+
+                    assignedBy = assigner?.Name ?? "N/A",
+                    assignerRole = assigner?.Role ?? "N/A",
+                    assignerDepartment = assigner?.Department ?? "N/A",
+
+                    assignedTo = members
+                        .Where(tm => !string.IsNullOrEmpty(tm.Assign_To))
                         .Select(tm =>
                         {
-                            var id = int.Parse(tm.Assign_By.Split('-')[0]);
-                            var user = users.FirstOrDefault(u => u.UserId == id);
+                            var id = MemberUserId(tm.Assign_To);
+                            usersById.TryGetValue(id ?? 0, out var user);
                             return user == null ? null : new
                             {
                                 user.UserId,
                                 user.Name,
                                 user.Role,
-                                user.Department
+                                user.Department,
+                                userStatus = tm.UserStatus,
+                                splitId = tm.SplitId
                             };
                         })
-                        .FirstOrDefault();
+                        .Where(x => x != null)
+                        .ToList(),
 
-                    int subtasksTotal = t.AllowSubtasks
-                        ? childRows.Count(c => c.ParentTaskCode == t.TaskCode)
-                        : 0;
-                    int subtasksCompleted = t.AllowSubtasks
-                        ? childRows.Count(c =>
-                            c.ParentTaskCode == t.TaskCode &&
-                            !string.IsNullOrWhiteSpace(c.Status) &&
-                            c.Status.Trim().Equals(
-                                "completed",
-                                StringComparison.OrdinalIgnoreCase))
-                        : 0;
-
-                    return new
-                    {
-                        taskCode = t.TaskCode,
-                        task = t.Task,
-                        description = t.Description,
-                        priority = t.Priority,
-                        status = t.Status,
-                        createdAt = t.Created_At,
-                        dueDate = t.Due_Date,
-                        totalMembers = t.Members,
-
-                        assignedBy = assigner?.Name ?? "N/A",
-                        assignerRole = assigner?.Role ?? "N/A",
-                        assignerDepartment = assigner?.Department ?? "N/A",
-
-                        assignedTo = taskMembers
-                            .Where(tm =>
-                                tm.TaskCode == t.TaskCode &&
-                                !string.IsNullOrEmpty(tm.Assign_To))
-                            .Select(tm =>
-                            {
-                                var id = int.Parse(tm.Assign_To.Split('-')[0]);
-                                var user = users.FirstOrDefault(u => u.UserId == id);
-                                return user == null ? null : new
-                                {
-                                    user.UserId,
-                                    user.Name,
-                                    user.Role,
-                                    user.Department
-                                };
-                            })
-                            .Where(x => x != null)
-                            .ToList(),
-
-                        performanceType = t.PerformanceType,
-                        targetPercent = t.TargetPercent,
-                        percentDirection = t.PercentDirection,
-                        achievedPercent = t.AchievedPercent,
-                        percentResult =
-                            StaffWork_Track.Services.PercentPerformance.Result(
-                                t.PercentDirection,
-                                t.TargetPercent,
-                                t.AchievedPercent),
-                        allowSubtasks = t.AllowSubtasks,
-                        parentTaskCode = t.ParentTaskCode,
-                        subtasksTotal,
-                        subtasksCompleted,
-                        canCompleteMain =
-                            !t.AllowSubtasks ||
-                            subtasksCompleted == subtasksTotal
-                    };
-                })
-                .ToList();
+                    performanceType = t.PerformanceType,
+                    quantity = t.Quantity,
+                    completedQuantity = t.CompletedQuantity,
+                    targetPercent = t.TargetPercent,
+                    percentDirection = t.PercentDirection,
+                    achievedPercent = t.AchievedPercent,
+                    percentResult =
+                        StaffWork_Track.Services.PercentPerformance.Result(
+                            t.PercentDirection,
+                            t.TargetPercent,
+                            t.AchievedPercent),
+                    quantitySplits = splits
+                        .Where(s => s.TaskCode == t.TaskCode)
+                        .Select(s => new
+                        {
+                            id = s.Id,
+                            quantity = s.Quantity,
+                            completedQuantity = s.CompletedQuantity
+                        })
+                        .ToList(),
+                    allowSubtasks = t.AllowSubtasks,
+                    parentTaskCode = t.ParentTaskCode,
+                    subtasksTotal,
+                    subtasksCompleted,
+                    canCompleteMain =
+                        !t.AllowSubtasks ||
+                        subtasksCompleted == subtasksTotal
+                };
+            }).ToList();
 
             return Ok(new
             {
@@ -594,6 +632,14 @@ namespace staff.Controllers
                 totalTasks = result.Count,
                 result
             });
+        }
+
+        static int? MemberUserId(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+            var first = value.Split('-', 2)[0].Trim();
+            return int.TryParse(first, out var id) ? id : null;
         }
 
         /// <summary>
@@ -797,17 +843,6 @@ namespace staff.Controllers
                     });
                 }
 
-                try
-                {
-                    await DepartmentTeamGoalService.SyncForUser(_context, admin);
-                }
-                catch (Exception syncError)
-                {
-                    Console.WriteLine(
-                        $"Department team goals were not refreshed: {syncError.Message}");
-                }
-
-
                 // =========================================================
                 // 2. Get Goal IDs assigned to this user
                 //    New structure:
@@ -892,11 +927,47 @@ namespace staff.Controllers
                 // 7. Get task members and users
                 // =========================================================
 
-                var taskMembers = await _context.TaskMembers
-                    .ToListAsync();
+                var taskCodes = tasks
+                    .Where(t => !string.IsNullOrEmpty(t.TaskCode))
+                    .Select(t => t.TaskCode!)
+                    .Distinct()
+                    .ToList();
+
+                var taskMembers = taskCodes.Count == 0
+                    ? new List<TaskMember>()
+                    : await _context.TaskMembers
+                        .Where(tm => taskCodes.Contains(tm.TaskCode))
+                        .ToListAsync();
+
+                var goalIds = goals.Select(g => g.Id).ToList();
+                var goalAssignments = goalIds.Count == 0
+                    ? new List<GoalAssignment>()
+                    : await _context.GoalAssignment
+                        .Where(a => goalIds.Contains(a.GoalId))
+                        .ToListAsync();
+
+                var userIds = new HashSet<int> { adminId };
+                foreach (var goal in goals)
+                    userIds.Add(goal.CreatedBy);
+                foreach (var assignment in goalAssignments)
+                    userIds.Add(assignment.UserId);
+                foreach (var member in taskMembers)
+                {
+                    var assignedId = MemberUserId(member.Assign_To);
+                    var assignerId = MemberUserId(member.Assign_By);
+                    if (assignedId != null) userIds.Add(assignedId.Value);
+                    if (assignerId != null) userIds.Add(assignerId.Value);
+                }
 
                 var users = await _context.Users
+                    .Where(u => userIds.Contains(u.UserId))
                     .ToListAsync();
+
+                var quantitySplits = taskCodes.Count == 0
+                    ? new List<TaskQuantitySplit>()
+                    : await _context.TaskQuantitySplit
+                        .Where(s => taskCodes.Contains(s.TaskCode))
+                        .ToListAsync();
 
 
                 // =========================================================
@@ -959,30 +1030,23 @@ namespace staff.Controllers
                                 .Where(tm =>
                                     tm.TaskCode == t.TaskCode &&
                                     !string.IsNullOrEmpty(tm.Assign_To))
-                                .SelectMany(tm =>
+                                .Select(tm =>
                                 {
-                                    var parts = tm.Assign_To!
-                                        .Split('-', 2);
-
-                                    if (!int.TryParse(parts[0], out int userId))
-                                        return Enumerable.Empty<int>();
-
-                                    return new[] { userId };
+                                    var userId = MemberUserId(tm.Assign_To);
+                                    var user = users.FirstOrDefault(
+                                        u => u.UserId == userId);
+                                    if (user == null) return null;
+                                    return new
+                                    {
+                                        UserId = user.UserId,
+                                        Name = user.Name,
+                                        Role = user.Role,
+                                        Department = user.Department,
+                                        userStatus = tm.UserStatus,
+                                        splitId = tm.SplitId
+                                    };
                                 })
-                                .Distinct()
-                                .Select(userId =>
-                                    users.FirstOrDefault(
-                                        u => u.UserId == userId
-                                    )
-                                )
                                 .Where(u => u != null)
-                                .Select(u => new
-                                {
-                                    UserId = u!.UserId,
-                                    Name = u.Name,
-                                    Role = u.Role,
-                                    Department = u.Department
-                                })
                                 .ToList();
 
 
@@ -1008,6 +1072,15 @@ namespace staff.Controllers
                                 achievedPercent = t.AchievedPercent,
                                 percentResult = StaffWork_Track.Services.PercentPerformance.Result(t.PercentDirection, t.TargetPercent, t.AchievedPercent),
                                 allowSubtasks = t.AllowSubtasks,
+                                quantitySplits = quantitySplits
+                                    .Where(s => s.TaskCode == t.TaskCode)
+                                    .Select(s => new
+                                    {
+                                        id = s.Id,
+                                        quantity = s.Quantity,
+                                        completedQuantity = s.CompletedQuantity
+                                    })
+                                    .ToList(),
 
                                 assignedBy = assigner?.Name ?? "N/A",
                                 assignerRole = assigner?.Role ?? "N/A",
@@ -1033,9 +1106,8 @@ namespace staff.Controllers
                     // Get assigned users for this goal
                     // =====================================================
 
-                    var goalAssignedUsers = _context.GoalAssignment
+                    var goalAssignedUsers = goalAssignments
                         .Where(a => a.GoalId == g.Id)
-                        .AsEnumerable()
                         .Select(a =>
                             users.FirstOrDefault(
                                 u => u.UserId == a.UserId
