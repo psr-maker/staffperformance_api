@@ -210,14 +210,20 @@ namespace StaffWork_Track.Services
 
             if (!isRead && await ConsultantAccess.IsConsultant(context.HttpContext.User, _context))
             {
-                context.Result = new ObjectResult(new
+                var path = context.HttpContext.Request.Path.Value ?? "";
+                var allowTaskAssign = HttpMethods.IsPost(method) &&
+                    path.Contains("/Task-assign", StringComparison.OrdinalIgnoreCase);
+                if (!allowTaskAssign)
                 {
-                    message = "Consultants can view assigned departments only."
-                })
-                {
-                    StatusCode = 403
-                };
-                return;
+                    context.Result = new ObjectResult(new
+                    {
+                        message = "Consultants can view assigned departments and assign tasks only."
+                    })
+                    {
+                        StatusCode = 403
+                    };
+                    return;
+                }
             }
 
             await next();

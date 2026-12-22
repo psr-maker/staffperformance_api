@@ -6255,5 +6255,247 @@ public async Task<IActionResult> UpdateTaskStatus(
                 100
             );
         }
+
+        [Authorize]
+        [HttpGet("service-items")]
+        public async Task<IActionResult> GetServiceItems()
+        {
+            var denied = await DenyServiceAccess(write: false);
+            if (denied != null) return denied;
+
+            var savedItems = await _context.ServiceItems
+                .AsNoTracking()
+                .Select(row => row.ItemName)
+                .ToListAsync();
+            var complaintItems = await _context.ServiceComplaints
+                .AsNoTracking()
+                .Select(row => row.ItemName)
+                .ToListAsync();
+            var items = savedItems
+                .Concat(complaintItems)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .GroupBy(name => name.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First().Trim())
+                .OrderBy(name => name)
+                .ToList();
+            return Ok(items);
+        }
+
+        [Authorize]
+        [HttpPost("service-items")]
+        public async Task<IActionResult> AddServiceItem([FromBody] ServiceItemRequest dto)
+        {
+            var denied = await DenyServiceAccess(write: true);
+            if (denied != null) return denied;
+
+            var itemName = (dto.ItemName ?? "").Trim();
+            if (itemName.Length == 0)
+                return BadRequest("Item name is required.");
+
+            var userIdClaim = User.FindFirst("UserId")?.Value;
+            if (!int.TryParse(userIdClaim, out var userId))
+                return Unauthorized("Invalid token");
+
+            var existing = await FindServiceItemName(itemName);
+            if (!string.IsNullOrWhiteSpace(existing))
+                return Ok(new { itemName = existing });
+
+            _context.ServiceItems.Add(new ServiceItem
+            {
+                ItemName = itemName,
+                CreatedByUserId = userId,
+                CreatedAt = DateTime.Now
+            });
+            await _context.SaveChangesAsync();
+            return Ok(new { itemName });
+        }
+
+        [Authorize]
+        [HttpPost("service-complaints")]
+        public async Task<IActionResult> SaveServiceComplaint([FromBody] ServiceComplaintRequest dto)
+        {
+            var denied = await DenyServiceAccess(write: true);
+            if (denied != null) return denied;
+
+            var itemName = (dto.ItemName ?? "").Trim();
+            if (itemName.Length == 0)
+                return BadRequest("Item name is required.");
+            if (dto.Year < 2020 || dto.Year > 2100)
+                return BadRequest("Year is required.");
+            if (dto.Month < 1 || dto.Month > 12)
+                return BadRequest("Month is required.");
+            if (dto.ComplaintCount < 0 || dto.SalesCount < 0)
+                return BadRequest("Complaint count and sales count cannot be negative.");
+
+            var userIdClaim = User.FindFirst("UserId")?.Value;
+            if (!int.TryParse(userIdClaim, out var userId))
+                return Unauthorized("Invalid token");
+
+            var existingName = await FindServiceItemName(itemName);
+            if (!string.IsNullOrWhiteSpace(existingName))
+                itemName = existingName;
+            else
+            {
+                _context.ServiceItems.Add(new ServiceItem
+                {
+                    ItemName = itemName,
+                    CreatedByUserId = userId,
+                    CreatedAt = DateTime.Now
+                });
+            }
+
+            var row = await _context.ServiceComplaints.FirstOrDefaultAsync(item =>
+                item.ItemName == itemName &&
+                item.Year == dto.Year &&
+                item.Month == dto.Month);
+
+            if (row == null)
+            {
+                row = new ServiceComplaint
+                {
+                    ItemName = itemName,
+                    Year = dto.Year,
+                    Month = dto.Month,
+                    CreatedByUserId = userId
+                };
+                _context.ServiceComplaints.Add(row);
+            }
+
+            row.ComplaintCount = dto.ComplaintCount;
+            row.SalesCount = dto.SalesCount;
+            row.UpdatedAt = DateTime.Now;
+            await _context.SaveChangesAsync();
+            return Ok(row);
+        }
+
+        [Authorize]
+        [HttpGet("service-report")]
+        public async Task<IActionResult> GetServiceReport([FromQuery] int year)
+        {
+            var denied = await DenyServiceAccess(write: false);
+            if (denied != null) return denied;
+
+            if (year < 2020 || year > 2100)
+                year = DateTime.Now.Year;
+
+            var rows = await _context.ServiceComplaints
+                .AsNoTracking()
+                .Where(row => row.Year == year)
+                .ToListAsync();
+
+            var items = rows
+                .GroupBy(row => row.ItemName)
+                .OrderBy(group => group.Key)
+                .Select(group => BuildServiceItemReport(group.Key, group.ToList()))
+                .ToList();
+
+            var totalMonths = Enumerable.Range(1, 12)
+                .Select(month =>
+                {
+                    var complaints = rows.Where(row => row.Month == month).Sum(row => row.ComplaintCount);
+                    var sales = rows.Where(row => row.Month == month).Sum(row => row.SalesCount);
+                    return new
+                    {
+                        month,
+                        complaints,
+                        sales,
+                        percent = ServicePercent(complaints, sales)
+                    };
+                })
+                .ToList();
+
+            var totalComplaints = rows.Sum(row => row.ComplaintCount);
+            var totalSales = rows.Sum(row => row.SalesCount);
+
+            return Ok(new
+            {
+                year,
+                items,
+                totals = new
+                {
+                    months = totalMonths,
+                    totalComplaints,
+                    totalSales,
+                    totalPercent = ServicePercent(totalComplaints, totalSales)
+                }
+            });
+        }
+
+        private async Task<IActionResult?> DenyServiceAccess(bool write)
+        {
+            var userIdClaim = User.FindFirst("UserId")?.Value;
+            if (!int.TryParse(userIdClaim, out var userId))
+                return Unauthorized("Invalid token");
+
+            if (await ConsultantAccess.IsDirector(User, _context))
+                return write
+                    ? StatusCode(403, new { message = "Directors can view the warranty report." })
+                    : null;
+
+            var department = await _context.Users
+                .Where(user => user.UserId == userId)
+                .Select(user => user.Department)
+                .FirstOrDefaultAsync();
+
+            if (ServiceComplaintStore.IsServiceDepartment(department))
+                return null;
+
+            var assigned = await ConsultantAccess.AssignedIfConsultant(User, _context);
+            if (!write && assigned != null && assigned.Any(ServiceComplaintStore.IsServiceDepartment))
+                return null;
+
+            return StatusCode(403, new { message = "This module is for the Service department warranty records." });
+        }
+
+        private async Task<string?> FindServiceItemName(string itemName)
+        {
+            var saved = await _context.ServiceItems
+                .Where(row => row.ItemName.ToLower() == itemName.ToLower())
+                .Select(row => row.ItemName)
+                .FirstOrDefaultAsync();
+            if (!string.IsNullOrWhiteSpace(saved))
+                return saved;
+
+            return await _context.ServiceComplaints
+                .Where(row => row.ItemName.ToLower() == itemName.ToLower())
+                .Select(row => row.ItemName)
+                .FirstOrDefaultAsync();
+        }
+
+        private static object BuildServiceItemReport(string itemName, List<ServiceComplaint> rows)
+        {
+            var months = Enumerable.Range(1, 12)
+                .Select(month =>
+                {
+                    var match = rows.FirstOrDefault(row => row.Month == month);
+                    var complaints = match?.ComplaintCount ?? 0;
+                    var sales = match?.SalesCount ?? 0;
+                    return new
+                    {
+                        month,
+                        complaints,
+                        sales,
+                        percent = ServicePercent(complaints, sales)
+                    };
+                })
+                .ToList();
+
+            var totalComplaints = rows.Sum(row => row.ComplaintCount);
+            var totalSales = rows.Sum(row => row.SalesCount);
+            return new
+            {
+                itemName,
+                months,
+                totalComplaints,
+                totalSales,
+                totalPercent = ServicePercent(totalComplaints, totalSales)
+            };
+        }
+
+        private static double ServicePercent(int complaints, int sales)
+        {
+            if (sales <= 0) return 0;
+            return Math.Round(complaints * 100.0 / sales, 2);
+        }
     }
 }

@@ -629,11 +629,31 @@ namespace staff_work_tracking.Controllers
 
             int userId = int.Parse(userIdClaim);
 
+            var user = await _context.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(x => x.UserId == userId);
+
             var profile = await _context.UserProfile
+                .AsNoTracking()
                 .FirstOrDefaultAsync(x => x.UserId == userId);
 
             if (profile == null)
-                return Ok(new { }); 
+            {
+                return Ok(new
+                {
+                    userId,
+                    name = user?.Name,
+                    email = user?.Email,
+                    department = user?.Department
+                });
+            }
+
+            if (string.IsNullOrWhiteSpace(profile.Name))
+                profile.Name = user?.Name;
+            if (string.IsNullOrWhiteSpace(profile.Email))
+                profile.Email = user?.Email;
+            if (string.IsNullOrWhiteSpace(profile.Department))
+                profile.Department = user?.Department;
 
             return Ok(profile);
         }

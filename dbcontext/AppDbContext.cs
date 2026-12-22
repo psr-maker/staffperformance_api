@@ -41,6 +41,8 @@ namespace staff_work_tracking.Data
         public DbSet<DepartmentAccess> DepartmentAccess { get; set; }
         public DbSet<GoalAssignment> GoalAssignment { get; set; }
         public DbSet<TaskQuantitySplit> TaskQuantitySplit { get; set; }
+        public DbSet<ServiceComplaint> ServiceComplaints { get; set; }
+        public DbSet<ServiceItem> ServiceItems { get; set; }
 
 
         //*******************************************************
@@ -66,6 +68,14 @@ namespace staff_work_tracking.Data
             modelBuilder.Entity<FiveSGroup>().ToTable("FiveSGroups");
             modelBuilder.Entity<FiveSGroupMember>().ToTable("FiveSGroupMembers");
             modelBuilder.Entity<FiveSPoints>().ToTable("FiveSPoints");
+            modelBuilder.Entity<ServiceComplaint>().ToTable("ServiceComplaints");
+            modelBuilder.Entity<ServiceComplaint>()
+                .HasIndex(row => new { row.ItemName, row.Year, row.Month })
+                .IsUnique();
+            modelBuilder.Entity<ServiceItem>().ToTable("ServiceItems");
+            modelBuilder.Entity<ServiceItem>()
+                .HasIndex(row => row.ItemName)
+                .IsUnique();
         }
     }
   

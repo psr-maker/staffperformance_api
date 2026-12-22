@@ -969,7 +969,40 @@ namespace staff
         public List<int> AssignedUserIds { get; set; } = new();
         public int? TargetQuantity { get; set; }
     }
-   
+
+    public class ServiceComplaint
+    {
+        public int Id { get; set; }
+        public string ItemName { get; set; } = "";
+        public int Year { get; set; }
+        public int Month { get; set; }
+        public int ComplaintCount { get; set; }
+        public int SalesCount { get; set; }
+        public int CreatedByUserId { get; set; }
+        public DateTime UpdatedAt { get; set; }
+    }
+
+    public class ServiceComplaintRequest
+    {
+        public string ItemName { get; set; } = "";
+        public int Year { get; set; }
+        public int Month { get; set; }
+        public int ComplaintCount { get; set; }
+        public int SalesCount { get; set; }
+    }
+
+    public class ServiceItem
+    {
+        public int Id { get; set; }
+        public string ItemName { get; set; } = "";
+        public int CreatedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
+
+    public class ServiceItemRequest
+    {
+        public string ItemName { get; set; } = "";
+    }
 }
 
 

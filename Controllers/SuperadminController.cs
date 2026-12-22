@@ -217,6 +217,22 @@ namespace staff_work_tracking.Controllers
             if (assignedToUsers.Count != assignedUserIds.Count)
                 return BadRequest("One or more Assigned To users not found.");
 
+            var consultantDepartments = await ConsultantAccess.AssignedIfConsultant(User, _context);
+            if (consultantDepartments != null)
+            {
+                var outside = assignedToUsers
+                    .Where(user => !ConsultantAccess.Allows(consultantDepartments, user.Department))
+                    .Select(user => user.Name)
+                    .ToList();
+                if (outside.Count > 0)
+                {
+                    return StatusCode(403, new
+                    {
+                        message = "This consultant can assign tasks only to users in assigned departments."
+                    });
+                }
+            }
+
 
             // =====================================================
             // 2b. VALIDATE PERCENT PERFORMANCE

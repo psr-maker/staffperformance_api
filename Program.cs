@@ -98,6 +98,7 @@ try
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await ConsultantAccess.EnsureRole(db);
+    await ServiceComplaintStore.EnsureTable(db);
 }
 catch (Exception ex)
 {
