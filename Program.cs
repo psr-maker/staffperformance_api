@@ -1,3 +1,6 @@
+using Amazon.S3;
+using Amazon;
+using Amazon.Extensions.NETCore.Setup;
 using FirebaseAdmin;
 using Google.Apis.Auth.OAuth2;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -91,6 +94,14 @@ builder.WebHost.ConfigureKestrel(serverOptions =>
     serverOptions.Limits.MaxRequestBodySize = 50 * 1024 * 1024;
 });
 builder.Services.AddHostedService<MonthlyProductivityReminderService>();
+builder.Services.AddDefaultAWSOptions(
+    new AWSOptions
+    {
+        Region = RegionEndpoint.APSouth1
+    }
+);
+
+builder.Services.AddAWSService<IAmazonS3>();
 var app = builder.Build();
 
 try
