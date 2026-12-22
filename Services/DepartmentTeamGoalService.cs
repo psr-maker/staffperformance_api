@@ -24,6 +24,8 @@ namespace StaffWork_Track.Services
             [FiveSTitle] = new[] { "Team 5S" }
         };
 
+        static readonly SemaphoreSlim WarrantySync = new(1, 1);
+
         static readonly string[] MonthNames =
         {
             "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -151,8 +153,6 @@ namespace StaffWork_Track.Services
                 year,
                 FiveSTitle,
                 scores.ToDictionary(x => x.Month, x => x.FiveS));
-
-            await SyncWarrantyYear(context, managerIds, year);
         }
 
         static async Task SyncWarrantyYear(
@@ -160,7 +160,7 @@ namespace StaffWork_Track.Services
             List<int> managerIds,
             int year)
         {
-            var yearly = await FindYearly(context, WarrantyTitle, year, managerIds);
+            var yearly = await FindSingleWarrantyYear(context, year, managerIds);
             if (yearly == null)
                 yearly = await CreateYear(context, WarrantyTitle, year, managerIds);
             else
@@ -173,52 +173,99 @@ namespace StaffWork_Track.Services
 
             var months = await context.Goal
                 .Where(g => g.ParentGoalId == yearly.Id)
+                .OrderBy(g => g.StartDate)
                 .ToListAsync();
 
-            var monthsWithData = 0;
+            var totalComplaints = 0;
             foreach (var month in months)
             {
                 await EnsureAssignments(context, month.Id, managerIds);
 
                 var monthNumber = month.StartDate.Month;
-                var rows = monthRows.Where(row => row.Month == monthNumber).ToList();
-                var complaints = rows.Sum(row => row.ComplaintCount);
-                var sales = rows.Sum(row => row.SalesCount);
-                var label = MonthNames[monthNumber - 1];
+                if (monthNumber < 1 || monthNumber > 12)
+                    continue;
 
-                month.Title = rows.Count == 0
-                    ? label
-                    : label + " · " + complaints + " complaints · " + sales + " sales";
-                month.PerformanceType = "Default";
-                month.TargetPercent = null;
-                month.PercentDirection = null;
-                month.AchievedPercent = null;
-                month.Goalpoints = 0;
-                month.Progress = 0;
-                month.TargetQuantity = 0;
-                month.CompletedQuantity = complaints;
-                month.Status = rows.Count == 0 ? "Not Started" : "In Progress";
-                month.Completed_Date = null;
-
-                if (rows.Count > 0)
-                    monthsWithData++;
+                var complaints = monthRows
+                    .Where(row => row.Month == monthNumber)
+                    .Sum(row => row.ComplaintCount);
+                totalComplaints += complaints;
+                ApplyWarrantyProgress(month, MonthNames[monthNumber - 1], complaints);
             }
 
-            yearly.PerformanceType = "Default";
-            yearly.TargetPercent = null;
-            yearly.PercentDirection = null;
-            yearly.AchievedPercent = null;
-            yearly.Goalpoints = 0;
-            yearly.Progress = 0;
-            yearly.TargetQuantity = 0;
-            yearly.CompletedQuantity = monthRows.Sum(row => row.ComplaintCount);
-            yearly.Status = monthsWithData == 0 ? "Not Started" : "In Progress";
-            yearly.Completed_Date = null;
+            ApplyWarrantyProgress(yearly, WarrantyTitle, totalComplaints);
+            await context.SaveChangesAsync();
+        }
 
+        static void ApplyWarrantyProgress(Goal goal, string title, int complaints)
+        {
+            var count = complaints < 0 ? 0 : complaints;
+            goal.Title = title;
+            goal.PerformanceType = "Warranty";
+            goal.PercentDirection = "Decline";
+            goal.TargetPercent = 0;
+            goal.AchievedPercent = count;
+            goal.Goalpoints = 0;
+            goal.Progress = count > 100 ? 100 : count;
+            goal.TargetQuantity = null;
+            goal.CompletedQuantity = null;
+            goal.Status = count == 0 ? "Positive" : "Negative";
+            goal.Completed_Date = null;
+        }
+
+        static async Task<Goal?> FindSingleWarrantyYear(
+            AppDbContext context,
+            int year,
+            List<int> managerIds)
+        {
+            var matches = await context.Goal
+                .Where(g =>
+                    g.GoalType == "Yearly" &&
+                    g.CreatedBy == 0 &&
+                    g.Title == WarrantyTitle &&
+                    g.StartDate.Year == year)
+                .OrderBy(g => g.Id)
+                .ToListAsync();
+
+            if (matches.Count == 0)
+                return null;
+
+            var keep = matches[0];
+            foreach (var extra in matches.Skip(1))
+                await DeleteGoalTree(context, extra);
+
+            await EnsureAssignments(context, keep.Id, managerIds);
+            return keep;
+        }
+
+        static async Task DeleteGoalTree(AppDbContext context, Goal yearly)
+        {
+            var months = await context.Goal
+                .Where(g => g.ParentGoalId == yearly.Id)
+                .ToListAsync();
+            var ids = months.Select(g => g.Id).Append(yearly.Id).ToList();
+            var assignments = await context.GoalAssignment
+                .Where(a => ids.Contains(a.GoalId))
+                .ToListAsync();
+            context.GoalAssignment.RemoveRange(assignments);
+            context.Goal.RemoveRange(months);
+            context.Goal.Remove(yearly);
             await context.SaveChangesAsync();
         }
 
         public static async Task SyncWarrantyGoals(AppDbContext context)
+        {
+            await WarrantySync.WaitAsync();
+            try
+            {
+                await SyncWarrantyGoalsCore(context);
+            }
+            finally
+            {
+                WarrantySync.Release();
+            }
+        }
+
+        static async Task SyncWarrantyGoalsCore(AppDbContext context)
         {
             var managerKeys = await ManagerRoleKeys(context);
             var users = await context.Users
