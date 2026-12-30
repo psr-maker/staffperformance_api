@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Authorization;
+﻿using Amazon.S3;
+using Amazon.S3.Model;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -23,13 +25,23 @@ namespace staff.Controllers
         private readonly IWebHostEnvironment _env;
         private readonly GeoService _geoService;
         private readonly FirebaseNotificationService _firebaseNotificationService;
+        private readonly IAmazonS3 _s3;
+        private readonly IConfiguration _configuration;
 
-        public AnnouncementsController(AppDbContext context, IWebHostEnvironment env, GeoService geoService, FirebaseNotificationService firebaseNotificationService)
+        public AnnouncementsController(
+     AppDbContext context,
+     IWebHostEnvironment env,
+     GeoService geoService,
+     FirebaseNotificationService firebaseNotificationService,
+     IAmazonS3 s3,
+     IConfiguration configuration)
         {
             _context = context;
             _env = env;
             _geoService = geoService;
             _firebaseNotificationService = firebaseNotificationService;
+            _s3 = s3;
+            _configuration = configuration;
         }
 
 
@@ -386,35 +398,7 @@ namespace staff.Controllers
                 var workDate = DateTime.SpecifyKind(dto.WorkDate.Date, DateTimeKind.Unspecified);
                 var currentTime = DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified);
 
-                string? imagePath = null;
-
-                var folder =
-                    "/var/www/uploads/worklog";
-
-                if (!Directory.Exists(folder))
-                {
-                    Directory.CreateDirectory(folder);
-                }
-
-                var extension =
-                    Path.GetExtension(dto.Image.FileName);
-
-                var fileName =
-                    $"{Guid.NewGuid()}{extension}";
-
-                var filePath =
-                    Path.Combine(folder, fileName);
-
-                using (var stream =
-                    new FileStream(
-                        filePath,
-                        FileMode.Create))
-                {
-                    await dto.Image.CopyToAsync(stream);
-                }
-
-                imagePath =
-                    "/uploads/worklog/" + fileName;
+                var imagePath = await UploadWorkLogImageAsync(dto.Image);
 
                 var workLog = new WorkLog
                 {
@@ -472,7 +456,7 @@ namespace staff.Controllers
 
                     status = workLog.Status,
 
-                    imageUrl = workLog.ImageUrl
+                    imageUrl = GetWorkLogImageUrl(workLog.ImageUrl)
                 });
             }
             catch (Exception ex)
@@ -567,32 +551,7 @@ namespace staff.Controllers
                 // 6. SAVE CHECK-OUT IMAGE
                 // =====================================================
 
-                var folder = "/var/www/uploads/worklog";
-
-                if (!Directory.Exists(folder))
-                {
-                    Directory.CreateDirectory(folder);
-                }
-
-                var extension =
-                    Path.GetExtension(dto.Image.FileName);
-
-                var fileName =
-                    $"{Guid.NewGuid()}{extension}";
-
-                var filePath =
-                    Path.Combine(folder, fileName);
-
-                using (var stream =
-                    new FileStream(
-                        filePath,
-                        FileMode.Create))
-                {
-                    await dto.Image.CopyToAsync(stream);
-                }
-
-                var imagePath =
-                    "/uploads/worklog/" + fileName;
+                var imagePath = await UploadWorkLogImageAsync(dto.Image);
 
 
                 // =====================================================
@@ -636,8 +595,7 @@ namespace staff.Controllers
                     outLocationName =
                         workLog.OutLocationName,
 
-                    outImageUrl =
-                        workLog.OutImageUrl
+                    outImageUrl = GetWorkLogImageUrl(workLog.OutImageUrl)
                 });
             }
             catch (Exception ex)
@@ -707,7 +665,31 @@ namespace staff.Controllers
                 })
                 .ToListAsync();
 
-            return Ok(logs);
+            var response = logs.Select(w => new
+            {
+                w.Id,
+                w.Title,
+                w.WorkType,
+                w.Description,
+                w.Time,
+                w.Status,
+                w.Latitude,
+                w.Longitude,
+                w.LocationName,
+
+                ImageUrl = GetWorkLogImageUrl(w.ImageUrl),
+
+                w.OutTime,
+                w.OutLatitude,
+                w.OutLongitude,
+                w.OutLocationName,
+
+                OutImageUrl = GetWorkLogImageUrl(w.OutImageUrl),
+
+                w.WorkDate
+            });
+
+            return Ok(response);
         }
 
         [Authorize]
@@ -783,7 +765,33 @@ namespace staff.Controllers
                 .ThenBy(w => w.Time)
                 .ToListAsync();
 
-            return Ok(result);
+            var response = result.Select(w => new
+            {
+                w.Id,
+                w.Title,
+                w.WorkType,
+                w.Description,
+                w.Time,
+                w.Status,
+                w.Latitude,
+                w.Longitude,
+                w.LocationName,
+
+                ImageUrl = GetWorkLogImageUrl(w.ImageUrl),
+
+                w.OutTime,
+                w.OutLatitude,
+                w.OutLongitude,
+                w.OutLocationName,
+
+                OutImageUrl = GetWorkLogImageUrl(w.OutImageUrl),
+
+                w.WorkDate,
+                w.UserId,
+                w.Name
+            });
+
+            return Ok(response);
         }
 
         [HttpGet("all-worklogs")]
@@ -855,7 +863,34 @@ namespace staff.Controllers
                 .ThenBy(w => w.Time)
                 .ToListAsync();
 
-            return Ok(result);
+            var response = result.Select(w => new
+            {
+                w.Id,
+                w.UserId,
+                w.Name,
+                w.Title,
+                w.WorkType,
+                w.Description,
+                w.Time,
+                w.Status,
+                w.Latitude,
+                w.Longitude,
+                w.LocationName,
+
+                ImageUrl = GetWorkLogImageUrl(w.ImageUrl),
+
+                w.OutTime,
+                w.OutLatitude,
+                w.OutLongitude,
+                w.OutLocationName,
+
+                OutImageUrl = GetWorkLogImageUrl(w.OutImageUrl),
+
+                w.WorkDate,
+                w.DepartmentName
+            });
+
+            return Ok(response);
         }
 
         [Authorize]
@@ -1222,7 +1257,58 @@ namespace staff.Controllers
                 });
             }
         }
+        private string? GetWorkLogImageUrl(string? imageKey)
+        {
+            if (string.IsNullOrWhiteSpace(imageKey))
+                return null;
 
+            // Keep old local image paths working.
+            if (imageKey.StartsWith("/"))
+                return imageKey;
+
+            var bucketName = _configuration["AwsS3:WorkLogBucketName"];
+
+            if (string.IsNullOrWhiteSpace(bucketName))
+                throw new Exception("Worklog S3 bucket configuration missing.");
+
+            return _s3.GetPreSignedURL(new GetPreSignedUrlRequest
+            {
+                BucketName = bucketName,
+                Key = imageKey,
+                Verb = HttpVerb.GET,
+                Expires = DateTime.UtcNow.AddMinutes(30)
+            });
+        }
+        private async Task<string> UploadWorkLogImageAsync(IFormFile image)
+        {
+            var bucketName = _configuration["AwsS3:WorkLogBucketName"];
+            var folder = _configuration["AwsS3:WorkLogFolder"];
+
+            if (string.IsNullOrWhiteSpace(bucketName))
+                throw new Exception("Worklog S3 bucket configuration missing.");
+
+            if (string.IsNullOrWhiteSpace(folder))
+                throw new Exception("Worklog S3 folder configuration missing.");
+
+            var extension = Path.GetExtension(image.FileName).ToLowerInvariant();
+            var fileName = $"{Guid.NewGuid()}{extension}";
+            var key = $"{folder.TrimEnd('/')}/{fileName}";
+
+            using var stream = image.OpenReadStream();
+
+            await _s3.PutObjectAsync(new PutObjectRequest
+            {
+                BucketName = bucketName,
+                Key = key,
+                InputStream = stream,
+                ContentType = string.IsNullOrWhiteSpace(image.ContentType)
+                    ? "application/octet-stream"
+                    : image.ContentType
+            });
+
+            return key;
+        }
 
     }
+
 }

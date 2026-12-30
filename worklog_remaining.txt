@@ -1,0 +1,300 @@
+
+                if (dto.Latitude == 0 ||
+                    dto.Longitude == 0)
+                {
+                    return BadRequest(
+                        "Location is required."
+                    );
+                }
+
+                if (dto.Image == null)
+                {
+                    return BadRequest(
+                        "Photo is required."
+                    );
+                }
+                var workDate = DateTime.SpecifyKind(dto.WorkDate.Date, DateTimeKind.Unspecified);
+                var currentTime = DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified);
+
+                string? imagePath = null;
+
+                var folder =
+                    "/var/www/uploads/worklog";
+
+                if (!Directory.Exists(folder))
+                {
+                    Directory.CreateDirectory(folder);
+                }
+
+                var extension =
+                    Path.GetExtension(dto.Image.FileName);
+
+                var fileName =
+                    $"{Guid.NewGuid()}{extension}";
+
+                var filePath =
+                    Path.Combine(folder, fileName);
+
+                using (var stream =
+                    new FileStream(
+                        filePath,
+                        FileMode.Create))
+                {
+                    await dto.Image.CopyToAsync(stream);
+                }
+
+                imagePath =
+                    "/uploads/worklog/" + fileName;
+
+                var workLog = new WorkLog
+                {
+                    UserId = userId,
+
+                    WorkDate = workDate,
+
+                    Title = dto.Title.Trim(),
+
+                    WorkType = workType,
+
+                    Time = currentTime,
+
+                    Description =
+                        dto.Description?.Trim(),
+
+                    DepartmentName =
+                        user.Department,
+
+                    Status =
+                        dto.IsSubmit
+                            ? "Submitted"
+                            : "Draft",
+
+                    Latitude =
+                        dto.Latitude,
+
+                    Longitude =
+                        dto.Longitude,
+
+                    LocationName =
+                        dto.LocationName,
+
+                    ImageUrl =
+                        imagePath
+                };
+
+
+                _context.WorkLog.Add(workLog);
+
+                await _context.SaveChangesAsync();
+
+                return Ok(new
+                {
+                    message =
+                        $"{workType} worklog saved successfully.",
+
+                    id = workLog.Id,
+
+                    title = workLog.Title,
+
+                    workType = workLog.WorkType,
+
+                    time = workLog.Time,
+
+                    status = workLog.Status,
+
+                    imageUrl = workLog.ImageUrl
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(
+                    500,
+                    new
+                    {
+                        message =
+                            "Error while creating worklog.",
+
+                        error = ex.Message
+                    }
+                );
+            }
+        }
+       
+        
+        [Authorize]
+        [HttpPost("checkout/{id}")]
+        [RequestSizeLimit(50_000_000)]
+        public async Task<IActionResult> CheckOut(int id,[FromForm] CheckOutWorkLogDto dto)
+        {
+            try
+            {
+                // =====================================================
+                // 1. GET LOGGED-IN USER
+                // =====================================================
+
+                var userIdClaim = User.FindFirst("UserId")?.Value;
+
+                if (userIdClaim == null)
+                    return Unauthorized("Invalid token.");
+
+                if (!int.TryParse(userIdClaim, out int userId))
+                    return Unauthorized("Invalid User ID.");
+
+
+                // =====================================================
+                // 2. FIND EXISTING WORKLOG
+                // =====================================================
+
+                var workLog = await _context.WorkLog
+                    .FirstOrDefaultAsync(w =>
+                        w.Id == id &&
+                        w.UserId == userId);
+
+                if (workLog == null)
+                {
+                    return NotFound("Worklog not found.");
+                }
+
+
+                // =====================================================
+                // 3. CHECK ALREADY CHECKED OUT
+                // =====================================================
+
+                if (!string.IsNullOrWhiteSpace(workLog.OutImageUrl))
+                {
+                    return BadRequest(
+                        "This worklog is already checked out."
+                    );
+                }
+
+
+                // =====================================================
+                // 4. VALIDATE LOCATION
+                // =====================================================
+
+                if (dto.Latitude == 0 ||
+                    dto.Longitude == 0)
+                {
+                    return BadRequest(
+                        "Location is required."
+                    );
+                }
+
+
+                // =====================================================
+                // 5. VALIDATE PHOTO
+                // =====================================================
+
+                if (dto.Image == null)
+                {
+                    return BadRequest(
+                        "Photo is required."
+                    );
+                }
+
+
+                // =====================================================
+                // 6. SAVE CHECK-OUT IMAGE
+                // =====================================================
+
+                var folder = "/var/www/uploads/worklog";
+
+                if (!Directory.Exists(folder))
+                {
+                    Directory.CreateDirectory(folder);
+                }
+
+                var extension =
+                    Path.GetExtension(dto.Image.FileName);
+
+                var fileName =
+                    $"{Guid.NewGuid()}{extension}";
+
+                var filePath =
+                    Path.Combine(folder, fileName);
+
+                using (var stream =
+                    new FileStream(
+                        filePath,
+                        FileMode.Create))
+                {
+                    await dto.Image.CopyToAsync(stream);
+                }
+
+                var imagePath =
+                    "/uploads/worklog/" + fileName;
+
+
+                // =====================================================
+                // 7. UPDATE SAME WORKLOG ROW
+                // =====================================================
+
+                workLog.OutTime = DateTime.Now;
+
+                workLog.OutLatitude =
+                    dto.Latitude;
+
+                workLog.OutLongitude =
+                    dto.Longitude;
+
+                workLog.OutLocationName =
+                    dto.LocationName;
+
+                workLog.OutImageUrl =
+                    imagePath;
+
+
+                // =====================================================
+                // 8. SAVE
+                // =====================================================
+
+                await _context.SaveChangesAsync();
+
+
+                // =====================================================
+                // 9. RESPONSE
+                // =====================================================
+
+                return Ok(new
+                {
+                    message = "Worklog checked out successfully.",
+
+                    id = workLog.Id,
+
+                    outTime = workLog.OutTime,
+
+                    outLocationName =
+                        workLog.OutLocationName,
+
+                    outImageUrl =
+                        workLog.OutImageUrl
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(
+                    500,
+                    new
+                    {
+                        message =
+                            "Error while checking out worklog.",
+
+                        error = ex.Message
+                    }
+                );
+            }
+        }
+
+        [Authorize]
+        [HttpGet("myworklogs")]
+        public async Task<IActionResult> GetMyWorkLogs([FromQuery] DateTime date)
+        {
+            var userIdClaim = User.FindFirst("UserId")?.Value;
+
+            if (userIdClaim == null)
+                return Unauthorized("Invalid token.");
+
+            if (!int.TryParse(userIdClaim, out int userId))
+                return Unauthorized("Invalid User ID.");
+
+            var logs = await _context.WorkLog
